@@ -1,7 +1,7 @@
 import { initializeApp } from "firebase/app";
 
 const firebaseConfig = {
-  apiKey: REMOVED_GOOGLE_API_KEY,
+  apiKey: AIzaSyB_pz_7e_HqTgA_uNwt80BNP8oPgJIP7jY,
   authDomain: "agronova-bd.firebaseapp.com",
   projectId: "agronova-bd",
   storageBucket: "agronova-bd.firebasestorage.app",

@@ -36,6 +36,7 @@ type Problem = {
   location?: {
     latitude?: number;
     longitude?: number;
+    address?: string;
   };
   createdAt?: {
     seconds?: number;
@@ -117,6 +118,77 @@ const categoryTypeOptions: Record<string, string[]> = {
 };
 
 /* ========================================================= */
+/* CATEGORY THEMES */
+/* ========================================================= */
+
+const categoryThemes: Record<
+  string,
+  {
+    background: string;
+    border: string;
+    accent: string;
+    soft: string;
+    iconBackground: string;
+  }
+> = {
+  crop: {
+    background: "#F1F8F1",
+    border: "#CFE4D0",
+    accent: "#287638",
+    soft: "#E2F1E3",
+    iconBackground: "#DCEEDC",
+  },
+
+  cattle: {
+    background: "#F8F3EC",
+    border: "#E5D7C3",
+    accent: "#8A5A32",
+    soft: "#F1E5D5",
+    iconBackground: "#EBDCC9",
+  },
+
+  goat_sheep: {
+    background: "#FFF8E9",
+    border: "#EBDCB5",
+    accent: "#9A7025",
+    soft: "#F8EECF",
+    iconBackground: "#F3E4BD",
+  },
+
+  poultry: {
+    background: "#FFF4EC",
+    border: "#E9D4C0",
+    accent: "#A75C2B",
+    soft: "#F7E3D2",
+    iconBackground: "#F1DCC9",
+  },
+
+  fish: {
+    background: "#EEF7FA",
+    border: "#C8E0E8",
+    accent: "#24738A",
+    soft: "#DCEFF4",
+    iconBackground: "#D5EAF0",
+  },
+
+  pet: {
+    background: "#F5F0FA",
+    border: "#DDD0E9",
+    accent: "#76518E",
+    soft: "#EAE0F2",
+    iconBackground: "#E5D8EE",
+  },
+
+  beekeeping: {
+    background: "#FFF9E5",
+    border: "#E8D99B",
+    accent: "#92721C",
+    soft: "#F7EDC4",
+    iconBackground: "#F2E4AE",
+  },
+};
+
+/* ========================================================= */
 /* HERO IMAGES */
 /* ========================================================= */
 
@@ -176,12 +248,6 @@ function AgricultureHero() {
   const opacity = useRef(new Animated.Value(0)).current;
   const scale = useRef(new Animated.Value(1.035)).current;
 
-  /*
-   * Preload all local hero images.
-   *
-   * This helps prevent the first rice image from appearing late
-   * when the carousel starts.
-   */
   useEffect(() => {
     agricultureHeroImages.forEach((source) => {
       try {
@@ -205,10 +271,6 @@ function AgricultureHero() {
     opacity.setValue(0);
     scale.setValue(1.035);
 
-    /*
-     * Give the image a little time to mount before starting
-     * the fade animation.
-     */
     const startAnimation = setTimeout(() => {
       if (cancelled) {
         return;
@@ -281,10 +343,6 @@ function AgricultureHero() {
       agricultureHeroImages[index],
     );
 
-    /*
-     * If one image fails, immediately move to the next image.
-     * This prevents a blank hero.
-     */
     setImageReady(false);
 
     setIndex(
@@ -325,7 +383,6 @@ function AgricultureHero() {
 
       <View style={styles.heroText}>
         <Text style={styles.heroBrand}>AgroNova</Text>
-
         <Text style={styles.heroTagline}>Smart agriculture support</Text>
       </View>
     </View>
@@ -818,7 +875,9 @@ export default function HomeScreen() {
             </View>
           ) : null}
 
+          {/* ===================================================== */}
           {/* PROBLEMS */}
+          {/* ===================================================== */}
 
           {!loading && !error && filteredProblems.length > 0
             ? filteredProblems.map((problem) => {
@@ -838,17 +897,42 @@ export default function HomeScreen() {
                 const categoryTitle =
                   categoryInfo?.title || problem.category || "Agriculture";
 
+                const theme =
+                  categoryThemes[problem.category || ""] || categoryThemes.crop;
+
+                const problemType = problem.cropName || problem.type;
+
                 const hasLocation =
                   problem.location?.latitude != null &&
                   problem.location?.longitude != null;
 
-                return (
-                  <View key={problem.id} style={styles.problemCard}>
-                    {/* TOP ROW */}
+                const reporterInitial = reporterName.charAt(0).toUpperCase();
 
-                    <View style={styles.problemTopRow}>
-                      <View style={styles.problemCategory}>
-                        <View style={styles.problemCategoryIconBox}>
+                return (
+                  <View
+                    key={problem.id}
+                    style={[
+                      styles.problemCard,
+                      {
+                        backgroundColor: theme.background,
+                        borderColor: theme.border,
+                      },
+                    ]}
+                  >
+                    {/* ================================================= */}
+                    {/* PROBLEM HEADER */}
+                    {/* ================================================= */}
+
+                    <View style={styles.problemHeaderRow}>
+                      <View style={styles.problemHeaderLeft}>
+                        <View
+                          style={[
+                            styles.problemCategoryIconBox,
+                            {
+                              backgroundColor: theme.iconBackground,
+                            },
+                          ]}
+                        >
                           {categoryInfo ? (
                             <Image
                               source={categoryInfo.image}
@@ -860,9 +944,24 @@ export default function HomeScreen() {
                           )}
                         </View>
 
-                        <Text style={styles.problemCategoryText}>
-                          {categoryTitle}
-                        </Text>
+                        <View style={styles.problemHeaderText}>
+                          <Text
+                            style={[
+                              styles.problemCategoryText,
+                              {
+                                color: theme.accent,
+                              },
+                            ]}
+                          >
+                            {categoryTitle}
+                          </Text>
+
+                          {problemType ? (
+                            <Text style={styles.problemType}>
+                              {problemType}
+                            </Text>
+                          ) : null}
+                        </View>
                       </View>
 
                       <Text style={styles.problemTime}>
@@ -870,57 +969,129 @@ export default function HomeScreen() {
                       </Text>
                     </View>
 
-                    {/* BADGES */}
-
-                    {problem.aiAnalysis || problem.imageUri ? (
-                      <View style={styles.badgesRow}>
-                        {problem.aiAnalysis ? (
-                          <View style={styles.aiBadge}>
-                            <Text style={styles.aiBadgeText}>
-                              🤖 AI Analyzed
-                            </Text>
-                          </View>
-                        ) : null}
-
-                        {problem.imageUri ? (
-                          <View style={styles.imageBadge}>
-                            <Text style={styles.imageBadgeText}>📷 Image</Text>
-                          </View>
-                        ) : null}
-                      </View>
-                    ) : null}
-
-                    {/* TYPE */}
-
-                    {problem.type || problem.cropName ? (
-                      <Text style={styles.problemType}>
-                        {problem.cropName || problem.type}
-                      </Text>
-                    ) : null}
-
+                    {/* ================================================= */}
                     {/* TITLE */}
+                    {/* ================================================= */}
 
                     <Text style={styles.problemTitle}>
                       {problem.title || "Agricultural Problem"}
                     </Text>
 
+                    {/* ================================================= */}
                     {/* DESCRIPTION */}
+                    {/* ================================================= */}
 
                     {problem.description ? (
-                      <Text style={styles.problemDescription}>
+                      <Text style={styles.problemDescription} numberOfLines={3}>
                         {problem.description}
                       </Text>
                     ) : null}
 
+                    {/* ================================================= */}
+                    {/* STATUS BADGES */}
+                    {/* ================================================= */}
+
+                    {problem.aiAnalysis || problem.imageUri ? (
+                      <View style={styles.statusRow}>
+                        {problem.aiAnalysis ? (
+                          <View
+                            style={[
+                              styles.statusBadge,
+                              {
+                                backgroundColor: theme.soft,
+                                borderColor: theme.border,
+                              },
+                            ]}
+                          >
+                            <View
+                              style={[
+                                styles.statusIconCircle,
+                                {
+                                  backgroundColor: theme.iconBackground,
+                                },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.statusIcon,
+                                  {
+                                    color: theme.accent,
+                                  },
+                                ]}
+                              >
+                                ✦
+                              </Text>
+                            </View>
+
+                            <Text style={styles.statusBadgeText}>
+                              AI Analyzed
+                            </Text>
+                          </View>
+                        ) : null}
+
+                        {problem.imageUri ? (
+                          <View
+                            style={[
+                              styles.statusBadge,
+                              {
+                                backgroundColor: theme.soft,
+                                borderColor: theme.border,
+                              },
+                            ]}
+                          >
+                            <View
+                              style={[
+                                styles.statusIconCircle,
+                                {
+                                  backgroundColor: theme.iconBackground,
+                                },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.statusIcon,
+                                  {
+                                    color: theme.accent,
+                                  },
+                                ]}
+                              >
+                                ▣
+                              </Text>
+                            </View>
+
+                            <Text style={styles.statusBadgeText}>
+                              Image attached
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
+                    ) : null}
+
+                    {/* ================================================= */}
                     {/* REPORTER */}
+                    {/* ================================================= */}
 
                     <View style={styles.reporterSection}>
-                      <Text style={styles.reportedByLabel}>Reported by</Text>
+                      <Text style={styles.reportedByLabel}>REPORTED BY</Text>
 
                       <View style={styles.reporterMainRow}>
-                        <View style={styles.reporterAvatar}>
-                          <Text style={styles.reporterAvatarText}>
-                            {reporterName.charAt(0).toUpperCase()}
+                        <View
+                          style={[
+                            styles.reporterAvatar,
+                            {
+                              backgroundColor: theme.iconBackground,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.reporterAvatarText,
+                              {
+                                color: theme.accent,
+                              },
+                            ]}
+                          >
+                            {reporterInitial}
                           </Text>
                         </View>
 
@@ -937,8 +1108,23 @@ export default function HomeScreen() {
                         </View>
 
                         {reporter?.role ? (
-                          <View style={styles.roleBadge}>
-                            <Text style={styles.roleBadgeText}>
+                          <View
+                            style={[
+                              styles.roleBadge,
+                              {
+                                backgroundColor: theme.soft,
+                                borderColor: theme.border,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.roleBadgeText,
+                                {
+                                  color: theme.accent,
+                                },
+                              ]}
+                            >
                               {reporter.role === "agriculturist"
                                 ? "Agriculturist"
                                 : "Farmer"}
@@ -959,30 +1145,78 @@ export default function HomeScreen() {
                             })
                           }
                         >
-                          <Text style={styles.profileLinkText}>
+                          <Text
+                            style={[
+                              styles.profileLinkText,
+                              {
+                                color: theme.accent,
+                              },
+                            ]}
+                          >
                             View profile →
                           </Text>
                         </Pressable>
                       ) : null}
                     </View>
 
+                    {/* ================================================= */}
                     {/* LOCATION */}
+                    {/* ================================================= */}
 
                     {hasLocation ? (
                       <View style={styles.locationRow}>
-                        <Text style={styles.locationIcon}>📍</Text>
+                        <View
+                          style={[
+                            styles.locationIconBox,
+                            {
+                              backgroundColor: theme.iconBackground,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.locationIcon,
+                              {
+                                color: theme.accent,
+                              },
+                            ]}
+                          >
+                            ⌖
+                          </Text>
+                        </View>
 
-                        <Text style={styles.locationText}>
-                          {problem.location!.latitude!.toFixed(4)},{" "}
-                          {problem.location!.longitude!.toFixed(4)}
-                        </Text>
+                        <View style={styles.locationContent}>
+                          <Text
+                            style={[
+                              styles.locationAddress,
+                              {
+                                color: theme.accent,
+                              },
+                            ]}
+                            numberOfLines={2}
+                          >
+                            {problem.location?.address || "Location available"}
+                          </Text>
+
+                          <Text style={styles.locationCoordinates}>
+                            {problem.location!.latitude!.toFixed(4)},{" "}
+                            {problem.location!.longitude!.toFixed(4)}
+                          </Text>
+                        </View>
                       </View>
                     ) : null}
 
-                    {/* DETAILS */}
+                    {/* ================================================= */}
+                    {/* VIEW DETAILS */}
+                    {/* ================================================= */}
 
                     <Pressable
-                      style={styles.detailsRow}
+                      style={[
+                        styles.detailsRow,
+                        {
+                          borderTopColor: theme.border,
+                        },
+                      ]}
                       onPress={() =>
                         router.push({
                           pathname: "/problem-details",
@@ -992,8 +1226,26 @@ export default function HomeScreen() {
                         })
                       }
                     >
-                      <Text style={styles.viewDetailsText}>
-                        Tap to view details →
+                      <Text
+                        style={[
+                          styles.viewDetailsText,
+                          {
+                            color: theme.accent,
+                          },
+                        ]}
+                      >
+                        View problem details
+                      </Text>
+
+                      <Text
+                        style={[
+                          styles.detailsArrow,
+                          {
+                            color: theme.accent,
+                          },
+                        ]}
+                      >
+                        →
                       </Text>
                     </Pressable>
                   </View>
@@ -1641,40 +1893,42 @@ const styles = StyleSheet.create({
   },
 
   /* ========================================================= */
-  /* PROBLEM CARD */
+  /* PROFESSIONAL PROBLEM CARD */
   /* ========================================================= */
 
   problemCard: {
-    backgroundColor: "#ffffff",
     borderRadius: 21,
-    padding: 18,
+    padding: 17,
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: "#dce5dc",
     elevation: 2,
   },
 
-  problemTopRow: {
+  /* ========================================================= */
+  /* PROBLEM HEADER */
+  /* ========================================================= */
+
+  problemHeaderRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 11,
+    marginBottom: 14,
   },
 
-  problemCategory: {
+  problemHeaderLeft: {
     flexDirection: "row",
     alignItems: "center",
     flex: 1,
+    paddingRight: 10,
   },
 
   problemCategoryIconBox: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    backgroundColor: "#e9f5ea",
+    width: 42,
+    height: 42,
+    borderRadius: 13,
     alignItems: "center",
     justifyContent: "center",
-    marginRight: 8,
+    marginRight: 10,
     overflow: "hidden",
   },
 
@@ -1684,13 +1938,23 @@ const styles = StyleSheet.create({
   },
 
   problemCategoryIcon: {
-    fontSize: 17,
+    fontSize: 19,
+  },
+
+  problemHeaderText: {
+    flex: 1,
   },
 
   problemCategoryText: {
     fontSize: 13,
     fontWeight: "900",
-    color: "#286b34",
+  },
+
+  problemType: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#7a877d",
+    marginTop: 3,
   },
 
   problemTime: {
@@ -1699,71 +1963,81 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
 
-  badgesRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 7,
-    marginBottom: 10,
-  },
-
-  aiBadge: {
-    backgroundColor: "#e6f5e8",
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 10,
-  },
-
-  aiBadgeText: {
-    fontSize: 10,
-    fontWeight: "900",
-    color: "#276d32",
-  },
-
-  imageBadge: {
-    backgroundColor: "#f1f4f1",
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 10,
-  },
-
-  imageBadgeText: {
-    fontSize: 10,
-    fontWeight: "800",
-    color: "#59645d",
-  },
-
-  problemType: {
-    fontSize: 12,
-    fontWeight: "900",
-    color: "#55705b",
-    marginBottom: 6,
-  },
+  /* ========================================================= */
+  /* TITLE + DESCRIPTION */
+  /* ========================================================= */
 
   problemTitle: {
-    fontSize: 20,
-    lineHeight: 27,
+    fontSize: 19,
+    lineHeight: 26,
     fontWeight: "900",
     color: "#17231a",
-    marginBottom: 9,
+    marginBottom: 7,
   },
 
   problemDescription: {
-    fontSize: 14,
-    lineHeight: 22,
-    color: "#3f4d43",
-    marginBottom: 17,
+    fontSize: 13,
+    lineHeight: 20,
+    color: "#4a574e",
+    marginBottom: 13,
   },
+
+  /* ========================================================= */
+  /* STATUS BADGES */
+  /* ========================================================= */
+
+  statusRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 7,
+    marginBottom: 14,
+  },
+
+  statusBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingLeft: 5,
+    paddingRight: 9,
+    paddingVertical: 5,
+  },
+
+  statusIconCircle: {
+    width: 20,
+    height: 20,
+    borderRadius: 7,
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: 5,
+  },
+
+  statusIcon: {
+    fontSize: 11,
+    fontWeight: "900",
+  },
+
+  statusBadgeText: {
+    fontSize: 10,
+    fontWeight: "800",
+    color: "#4d6253",
+  },
+
+  /* ========================================================= */
+  /* REPORTER */
+  /* ========================================================= */
 
   reporterSection: {
     borderTopWidth: 1,
-    borderTopColor: "#e4eae4",
-    paddingTop: 14,
+    borderTopColor: "#e6ebe6",
+    paddingTop: 13,
   },
 
   reportedByLabel: {
-    fontSize: 11,
-    fontWeight: "800",
-    color: "#69756d",
+    fontSize: 9,
+    fontWeight: "900",
+    letterSpacing: 0.8,
+    color: "#89938b",
     marginBottom: 9,
   },
 
@@ -1773,19 +2047,17 @@ const styles = StyleSheet.create({
   },
 
   reporterAvatar: {
-    width: 43,
-    height: 43,
-    borderRadius: 22,
-    backgroundColor: "#dff0e1",
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     alignItems: "center",
     justifyContent: "center",
-    marginRight: 11,
+    marginRight: 10,
   },
 
   reporterAvatarText: {
-    fontSize: 17,
+    fontSize: 16,
     fontWeight: "900",
-    color: "#286632",
   },
 
   reporterInfo: {
@@ -1793,20 +2065,20 @@ const styles = StyleSheet.create({
   },
 
   reporterName: {
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: "900",
     color: "#26342b",
   },
 
   reporterUsername: {
-    fontSize: 12,
-    color: "#69766d",
-    marginTop: 3,
+    fontSize: 11,
+    color: "#7a857d",
+    marginTop: 2,
   },
 
   roleBadge: {
-    backgroundColor: "#eef5ef",
-    borderRadius: 11,
+    borderWidth: 1,
+    borderRadius: 10,
     paddingHorizontal: 9,
     paddingVertical: 5,
   },
@@ -1814,49 +2086,82 @@ const styles = StyleSheet.create({
   roleBadgeText: {
     fontSize: 9,
     fontWeight: "900",
-    color: "#4e6754",
   },
 
   profileLink: {
     alignSelf: "flex-start",
-    marginTop: 8,
+    marginTop: 7,
     paddingVertical: 2,
   },
 
   profileLinkText: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: "900",
-    color: "#287638",
   },
+
+  /* ========================================================= */
+  /* LOCATION */
+  /* ========================================================= */
 
   locationRow: {
     flexDirection: "row",
     alignItems: "center",
-    marginTop: 13,
-    paddingTop: 11,
+    marginTop: 12,
+    paddingTop: 10,
     borderTopWidth: 1,
     borderTopColor: "#edf0ed",
   },
 
-  locationIcon: {
-    fontSize: 16,
-    marginRight: 6,
+  locationIconBox: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: 9,
   },
 
-  locationText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#445148",
+  locationIcon: {
+    fontSize: 18,
+    fontWeight: "800",
   },
+
+  locationContent: {
+    flex: 1,
+  },
+
+  locationAddress: {
+    fontSize: 12,
+    fontWeight: "900",
+  },
+
+  locationCoordinates: {
+    fontSize: 10,
+    color: "#7a857d",
+    marginTop: 3,
+    fontWeight: "600",
+  },
+
+  /* ========================================================= */
+  /* DETAILS ACTION */
+  /* ========================================================= */
 
   detailsRow: {
-    marginTop: 12,
-    alignItems: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: 13,
+    paddingTop: 12,
+    borderTopWidth: 1,
   },
 
   viewDetailsText: {
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: "900",
-    color: "#247334",
+  },
+
+  detailsArrow: {
+    fontSize: 18,
+    fontWeight: "900",
   },
 });
