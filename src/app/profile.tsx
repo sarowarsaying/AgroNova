@@ -7,8 +7,8 @@ import {
   getDocs,
   onSnapshot,
   query,
+  runTransaction,
   setDoc,
-  updateDoc,
   where,
 } from "firebase/firestore";
 import { useEffect, useState } from "react";
@@ -80,6 +80,9 @@ export default function UserProfileScreen() {
 
   const [editing, setEditing] = useState(false);
   const [usernameInput, setUsernameInput] = useState("");
+  const [usernameStatus, setUsernameStatus] = useState<
+    "idle" | "checking" | "available" | "taken" | "error"
+  >("idle");
   const [saving, setSaving] = useState(false);
 
   /*
@@ -99,13 +102,6 @@ export default function UserProfileScreen() {
 
   /*
    * PROFILE UID
-   *
-   * If another user's profile is opened using:
-   * /profile?uid=...
-   *
-   * use that UID.
-   *
-   * Otherwise use the currently logged-in user.
    */
   const uid =
     typeof params.uid === "string"
@@ -159,17 +155,9 @@ export default function UserProfileScreen() {
         return;
       }
 
-      /*
-       * Current Firebase Auth UID.
-       */
       const currentUid = currentAuthUser.uid;
-
       const userRef = doc(db, "users", currentUid);
 
-      /*
-       * STEP 1:
-       * Check whether the profile already exists.
-       */
       const snapshot = await getDoc(userRef);
 
       if (snapshot.exists()) {
@@ -183,13 +171,6 @@ export default function UserProfileScreen() {
         return;
       }
 
-      /*
-       * STEP 2:
-       * Auth account exists but Firestore profile
-       * does not exist.
-       *
-       * Create a profile using the SAME Firebase Auth UID.
-       */
       const newProfile: UserProfile = {
         name: currentAuthUser.displayName || "User",
         email: currentAuthUser.email || "",
@@ -334,6 +315,80 @@ export default function UserProfileScreen() {
   }, [uid, authReady, problems, problemsLoading]);
 
   /*
+   * REAL-TIME USERNAME AVAILABILITY
+   */
+  useEffect(() => {
+    if (!editing || !isCurrentUser || !uid) {
+      setUsernameStatus("idle");
+      return;
+    }
+
+    const trimmedUsername = usernameInput.trim();
+    const normalizedUsername = trimmedUsername.toLowerCase();
+
+    if (!trimmedUsername) {
+      setUsernameStatus("idle");
+      return;
+    }
+
+    if (trimmedUsername.includes(" ")) {
+      setUsernameStatus("idle");
+      return;
+    }
+
+    if (normalizedUsername === (profile?.username || "").trim().toLowerCase()) {
+      setUsernameStatus("available");
+      return;
+    }
+
+    let cancelled = false;
+
+    setUsernameStatus("checking");
+
+    const timeoutId = setTimeout(async () => {
+      try {
+        const [usersSnapshot, usernameClaimSnapshot] = await Promise.all([
+          getDocs(collection(db, "users")),
+          getDoc(doc(db, "usernames", normalizedUsername)),
+        ]);
+
+        const claimedByAnotherUser =
+          usernameClaimSnapshot.exists() &&
+          usernameClaimSnapshot.data().uid !== uid;
+
+        const usernameTaken =
+          claimedByAnotherUser ||
+          usersSnapshot.docs.some((userDoc) => {
+            if (userDoc.id === uid) {
+              return false;
+            }
+
+            const otherUser = userDoc.data() as UserProfile;
+
+            return (
+              otherUser.username?.trim().toLowerCase() === normalizedUsername
+            );
+          });
+
+        if (!cancelled) {
+          setUsernameStatus(usernameTaken ? "taken" : "available");
+        }
+      } catch (error) {
+        console.log("USERNAME AVAILABILITY ERROR:", error);
+
+        if (!cancelled) {
+          setUsernameStatus("error");
+        }
+      }
+    }, 450);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timeoutId);
+    };
+  }, [usernameInput, editing, isCurrentUser, uid, profile?.username]);
+
+  /*
    * UNIQUE USERNAME VERIFICATION
    */
   async function handleSaveProfile() {
@@ -353,11 +408,34 @@ export default function UserProfileScreen() {
       return;
     }
 
+    const normalizedUsername = trimmedUsername.toLowerCase();
+    const previousUsername = (profile.username || "").trim();
+    const previousNormalizedUsername = previousUsername.toLowerCase();
+
+    if (normalizedUsername === previousNormalizedUsername) {
+      setEditing(false);
+      return;
+    }
+
+    if (usernameStatus !== "available") {
+      Alert.alert(
+        "Username Not Available",
+        usernameStatus === "checking"
+          ? "Please wait while we check this username."
+          : usernameStatus === "taken"
+            ? "This username is already being used. Please choose another one."
+            : "Username availability could not be confirmed. Please try again.",
+      );
+
+      return;
+    }
+
     try {
       setSaving(true);
 
-      const normalizedUsername = trimmedUsername.toLowerCase();
-
+      /*
+       * Check existing user profiles first.
+       */
       const usersSnapshot = await getDocs(collection(db, "users"));
 
       const usernameTaken = usersSnapshot.docs.some((userDoc) => {
@@ -367,21 +445,62 @@ export default function UserProfileScreen() {
 
         const otherUser = userDoc.data() as UserProfile;
 
-        const otherUsername = otherUser.username?.trim().toLowerCase();
-
-        return otherUsername === normalizedUsername;
+        return otherUser.username?.trim().toLowerCase() === normalizedUsername;
       });
 
       if (usernameTaken) {
+        setUsernameStatus("taken");
+
         Alert.alert(
           "Username Already Taken",
           "This username is already being used by another user. Please choose a different username.",
         );
+
         return;
       }
 
-      await updateDoc(doc(db, "users", uid), {
-        username: trimmedUsername,
+      /*
+       * Atomically claim the normalized username and update the profile.
+       */
+      const userRef = doc(db, "users", uid);
+      const newUsernameRef = doc(db, "usernames", normalizedUsername);
+
+      const oldUsernameRef = previousNormalizedUsername
+        ? doc(db, "usernames", previousNormalizedUsername)
+        : null;
+
+      await runTransaction(db, async (transaction) => {
+        const newUsernameSnapshot = await transaction.get(newUsernameRef);
+
+        const oldUsernameSnapshot =
+          oldUsernameRef && previousNormalizedUsername !== normalizedUsername
+            ? await transaction.get(oldUsernameRef)
+            : null;
+
+        if (
+          newUsernameSnapshot.exists() &&
+          newUsernameSnapshot.data().uid !== uid
+        ) {
+          throw new Error("USERNAME_ALREADY_TAKEN");
+        }
+
+        transaction.set(newUsernameRef, {
+          uid,
+          username: trimmedUsername,
+          updatedAt: new Date(),
+        });
+
+        transaction.update(userRef, {
+          username: trimmedUsername,
+        });
+
+        if (
+          oldUsernameRef &&
+          oldUsernameSnapshot?.exists() &&
+          oldUsernameSnapshot.data().uid === uid
+        ) {
+          transaction.delete(oldUsernameRef);
+        }
       });
 
       setProfile((previous) => ({
@@ -389,6 +508,8 @@ export default function UserProfileScreen() {
         username: trimmedUsername,
       }));
 
+      setUsernameInput(trimmedUsername);
+      setUsernameStatus("available");
       setEditing(false);
 
       Alert.alert(
@@ -398,10 +519,19 @@ export default function UserProfileScreen() {
     } catch (error: any) {
       console.log("UPDATE PROFILE ERROR:", error);
 
-      Alert.alert(
-        "Update Failed",
-        error?.message || "Failed to update username.",
-      );
+      if (error?.message === "USERNAME_ALREADY_TAKEN") {
+        setUsernameStatus("taken");
+
+        Alert.alert(
+          "Username Already Taken",
+          "This username is already being used by another user. Please choose a different username.",
+        );
+      } else {
+        Alert.alert(
+          "Update Failed",
+          error?.message || "Failed to update username.",
+        );
+      }
     } finally {
       setSaving(false);
     }
@@ -546,8 +676,32 @@ export default function UserProfileScreen() {
               placeholder="Enter username"
               style={styles.input}
               autoCapitalize="none"
+              autoCorrect={false}
               editable={!saving}
             />
+
+            {usernameInput.trim() !== "" &&
+              !usernameInput.trim().includes(" ") && (
+                <Text
+                  style={[
+                    styles.usernameStatus,
+                    usernameStatus === "available" && styles.usernameAvailable,
+                    usernameStatus === "taken" && styles.usernameTaken,
+                    usernameStatus === "checking" && styles.usernameChecking,
+                    usernameStatus === "error" && styles.usernameTaken,
+                  ]}
+                >
+                  {usernameStatus === "checking"
+                    ? "Checking availability..."
+                    : usernameStatus === "available"
+                      ? "✓ Username available"
+                      : usernameStatus === "taken"
+                        ? "✕ Username already taken"
+                        : usernameStatus === "error"
+                          ? "Could not check username. Try again."
+                          : " "}
+                </Text>
+              )}
           </View>
         )}
 
@@ -586,7 +740,7 @@ export default function UserProfileScreen() {
             <Pressable
               style={[styles.saveButton, saving && styles.disabledButton]}
               onPress={handleSaveProfile}
-              disabled={saving}
+              disabled={saving || usernameStatus !== "available"}
             >
               {saving ? (
                 <ActivityIndicator size="small" color="#ffffff" />
@@ -865,6 +1019,24 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "700",
     marginBottom: 6,
+  },
+
+  usernameStatus: {
+    marginTop: 7,
+    fontSize: 13,
+    fontWeight: "600",
+  },
+
+  usernameAvailable: {
+    color: "#2e7d32",
+  },
+
+  usernameTaken: {
+    color: "#d32f2f",
+  },
+
+  usernameChecking: {
+    color: "#777777",
   },
 
   input: {

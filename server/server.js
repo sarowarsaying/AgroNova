@@ -1,40 +1,139 @@
 const express = require("express");
 const cors = require("cors");
 const dotenv = require("dotenv");
+
+const { initializeApp, applicationDefault } = require("firebase-admin/app");
+const { getAuth } = require("firebase-admin/auth");
+
 const { GoogleGenAI, Type } = require("@google/genai");
+
+// GraphQL
+const { registerGraphQL } = require("./graphql");
 
 dotenv.config();
 
 const app = express();
 
+// --------------------------------------------------
+// Express Configuration
+// --------------------------------------------------
+
 app.use(cors());
 
-// Allow larger JSON requests because crop images are sent as Base64.
 app.use(express.json({ limit: "10mb" }));
+
+// --------------------------------------------------
+// Firebase Admin Initialization
+// Compatible with firebase-admin v14.5.0
+// --------------------------------------------------
+
+initializeApp({
+  credential: applicationDefault(),
+});
+
+const firebaseAuth = getAuth();
+
+// Register GraphQL endpoint
+registerGraphQL(app, firebaseAuth);
+
+console.log("Firebase Admin SDK initialized.");
+
+// --------------------------------------------------
+// Gemini Initialization
+// --------------------------------------------------
+
+if (!process.env.GEMINI_API_KEY) {
+  console.error("GEMINI_API_KEY is missing from .env");
+  process.exit(1);
+}
 
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
 });
 
+// --------------------------------------------------
+// Firebase JWT Verification Middleware
+// --------------------------------------------------
+
+async function verifyFirebaseToken(req, res, next) {
+  try {
+    const authorization = req.headers.authorization;
+
+    if (!authorization || !authorization.startsWith("Bearer ")) {
+      return res.status(401).json({
+        success: false,
+        error: "Authentication required. Firebase ID token is missing.",
+      });
+    }
+
+    const idToken = authorization.substring(7).trim();
+
+    if (!idToken) {
+      return res.status(401).json({
+        success: false,
+        error: "Firebase ID token is empty.",
+      });
+    }
+
+    // Verify token signature, expiration and revocation status.
+    const decodedToken = await firebaseAuth.verifyIdToken(idToken, true);
+
+    // Make authenticated user information available to protected routes.
+    req.user = decodedToken;
+
+    next();
+  } catch (error) {
+    console.error(
+      "FIREBASE TOKEN VERIFICATION ERROR:",
+      error.code || error.message,
+    );
+
+    return res.status(401).json({
+      success: false,
+      error: "Invalid or expired authentication token. Please log in again.",
+    });
+  }
+}
+
+// --------------------------------------------------
+// Public Server Health Check
+// --------------------------------------------------
+
 app.get("/", (req, res) => {
   res.json({
+    success: true,
     message: "AgroNova AI server is running.",
   });
 });
 
-/*
-|--------------------------------------------------------------------------
-| Existing AI Problem Analysis
-|--------------------------------------------------------------------------
-*/
+// --------------------------------------------------
+// Authenticated User Information
+// --------------------------------------------------
 
-app.post("/api/ai/analyze", async (req, res) => {
+app.get("/api/auth/me", verifyFirebaseToken, (req, res) => {
+  res.json({
+    success: true,
+    message: "Firebase ID token verified successfully.",
+    user: {
+      uid: req.user.uid,
+      email: req.user.email || null,
+      emailVerified: req.user.email_verified || false,
+    },
+  });
+});
+
+// --------------------------------------------------
+// AI Problem Analysis — JWT Protected
+// --------------------------------------------------
+
+app.post("/api/ai/analyze", verifyFirebaseToken, async (req, res) => {
   try {
     const { category, type, title, description, imageBase64, imageMimeType } =
       req.body;
 
     if (!title || !description) {
       return res.status(400).json({
+        success: false,
         error: "Title and description are required.",
       });
     }
@@ -94,9 +193,6 @@ Important:
       },
     ];
 
-    /*
-     * Add image to Gemini when provided.
-     */
     if (imageBase64) {
       contentParts.push({
         inlineData: {
@@ -157,7 +253,6 @@ Important:
     });
 
     console.log("FINISH REASON:", response.candidates?.[0]?.finishReason);
-
     console.log("USAGE:", response.usageMetadata);
 
     const rawText = response.text;
@@ -185,27 +280,25 @@ Important:
 
     console.log("AI STRUCTURED RESPONSE:", analysis);
 
-    res.json({
+    return res.json({
       success: true,
       analysis: analysis,
     });
   } catch (error) {
     console.error("GEMINI ERROR:", error);
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
       error: "AI analysis failed.",
     });
   }
 });
 
-/*
-|--------------------------------------------------------------------------
-| AI Agricultural Assistant — Brick 33
-|--------------------------------------------------------------------------
-*/
+// --------------------------------------------------
+// AI Agricultural Assistant — JWT Protected
+// --------------------------------------------------
 
-app.post("/api/ai/chat", async (req, res) => {
+app.post("/api/ai/chat", verifyFirebaseToken, async (req, res) => {
   try {
     const { message, history = [] } = req.body;
 
@@ -322,54 +415,142 @@ replacement for a qualified agriculturist.
     console.log("AI CHAT RESPONSE:", responseText);
     console.log("CHAT USAGE:", response.usageMetadata);
 
-    res.json({
+    return res.json({
       success: true,
       response: responseText.trim(),
     });
   } catch (error) {
     console.error("GEMINI CHAT ERROR:", error);
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
       error: "AI assistant failed to respond.",
     });
   }
 });
 
-/*
-|--------------------------------------------------------------------------
-| Gemini Connection Test
-|--------------------------------------------------------------------------
-*/
+// --------------------------------------------------
+// Gemini Connection Test — JWT Protected
+// --------------------------------------------------
 
-app.get("/api/ai/test", async (req, res) => {
+app.get("/api/ai/test", verifyFirebaseToken, async (req, res) => {
   try {
     const response = await ai.models.generateContent({
       model: "gemini-3.5-flash-lite",
       contents: "Say hello to AgroNova in one short sentence.",
     });
 
-    res.json({
+    return res.json({
       success: true,
       response: response.text,
     });
   } catch (error) {
     console.error("GEMINI TEST ERROR:", error);
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
-      error: error.message,
+      error: "Gemini connection test failed.",
     });
   }
 });
+// --------------------------------------------------
+// GraphQL Browser Playground
+// --------------------------------------------------
 
-/*
-|--------------------------------------------------------------------------
-| Start Server
-|--------------------------------------------------------------------------
-*/
+app.get("/graphiql", (_req, res) => {
+  res.type("html").send(`
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>AgroNova GraphQL Playground</title>
+        <style>
+          body {
+            font-family: Arial, sans-serif;
+            max-width: 1100px;
+            margin: 30px auto;
+            padding: 0 20px;
+            color: #183b2a;
+          }
+          h1 { color: #168344; }
+          textarea {
+            width: 100%;
+            min-height: 180px;
+            box-sizing: border-box;
+            padding: 14px;
+            font: 15px monospace;
+            border: 1px solid #bbb;
+            border-radius: 8px;
+          }
+          button {
+            margin: 12px 0;
+            padding: 11px 22px;
+            color: white;
+            background: #168344;
+            border: 0;
+            border-radius: 7px;
+            cursor: pointer;
+            font-size: 16px;
+          }
+          pre {
+            padding: 16px;
+            background: #f2f5f3;
+            border-radius: 8px;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+          }
+        </style>
+      </head>
+      <body>
+        <h1>AgroNova GraphQL Playground</h1>
+        <p>Endpoint: <code>http://localhost:3000/graphql</code></p>
 
-const PORT = 3000;
+        <textarea id="query">query {
+  serverInfo {
+    name
+    status
+  }
+}</textarea>
+
+        <br />
+        <button id="run">Run Query</button>
+        <h2>Response</h2>
+        <pre id="response">Query result will appear here.</pre>
+
+        <script>
+          document.getElementById("run").addEventListener("click", async () => {
+            const responseBox = document.getElementById("response");
+            const query = document.getElementById("query").value;
+
+            responseBox.textContent = "Running query...";
+
+            try {
+              const response = await fetch("/graphql", {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  "Accept": "application/json"
+                },
+                body: JSON.stringify({ query })
+              });
+
+              const result = await response.json();
+              responseBox.textContent = JSON.stringify(result, null, 2);
+            } catch (error) {
+              responseBox.textContent = "Request failed: " + error.message;
+            }
+          });
+        </script>
+      </body>
+    </html>
+  `);
+});
+// --------------------------------------------------
+// Start Server
+// --------------------------------------------------
+
+const PORT = process.env.PORT || 3000;
 
 app.listen(PORT, () => {
   console.log(`AgroNova AI server running on port ${PORT}`);

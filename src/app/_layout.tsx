@@ -1,3 +1,4 @@
+import "../../global.css";
 import { Stack, router, usePathname } from "expo-router";
 import { onAuthStateChanged } from "firebase/auth";
 import { useEffect, useState } from "react";

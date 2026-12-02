@@ -9,6 +9,7 @@ import {
   onSnapshot,
   query,
   serverTimestamp,
+  setDoc,
   updateDoc,
   where,
   writeBatch,
@@ -88,6 +89,12 @@ type Answer = {
   username?: string;
 };
 
+type AnswerRatingSummary = {
+  average: number;
+  count: number;
+  myRating: number | null;
+};
+
 export default function ProblemDetailsScreen() {
   const { id } = useLocalSearchParams<{ id?: string }>();
 
@@ -113,6 +120,14 @@ export default function ProblemDetailsScreen() {
   const [answerText, setAnswerText] = useState("");
   const [userRole, setUserRole] = useState("");
   const [answerSubmitting, setAnswerSubmitting] = useState(false);
+
+  const [answerRatings, setAnswerRatings] = useState<
+    Record<string, AnswerRatingSummary>
+  >({});
+  const [ratingLoadingAnswerId, setRatingLoadingAnswerId] = useState<
+    string | null
+  >(null);
+  const [ratingError, setRatingError] = useState("");
 
   const [editingAnswerId, setEditingAnswerId] = useState<string | null>(null);
   const [editingAnswerText, setEditingAnswerText] = useState("");
@@ -343,6 +358,81 @@ export default function ProblemDetailsScreen() {
     return unsubscribe;
   }, [id]);
 
+  /*
+   * REAL-TIME ANSWER RATINGS
+   */
+  useEffect(() => {
+    if (!id) {
+      return;
+    }
+
+    const ratingsQuery = query(
+      collection(db, "answerRatings"),
+      where("problemId", "==", id),
+    );
+
+    const unsubscribe = onSnapshot(
+      ratingsQuery,
+      (snapshot) => {
+        const groupedRatings: Record<
+          string,
+          { total: number; count: number; myRating: number | null }
+        > = {};
+
+        const currentUserId = auth.currentUser?.uid;
+
+        snapshot.docs.forEach((ratingDoc) => {
+          const ratingData = ratingDoc.data();
+          const answerId = ratingData.answerId;
+          const rating = Number(ratingData.rating);
+
+          if (
+            typeof answerId !== "string" ||
+            !Number.isInteger(rating) ||
+            rating < 1 ||
+            rating > 5
+          ) {
+            return;
+          }
+
+          if (!groupedRatings[answerId]) {
+            groupedRatings[answerId] = {
+              total: 0,
+              count: 0,
+              myRating: null,
+            };
+          }
+
+          groupedRatings[answerId].total += rating;
+          groupedRatings[answerId].count += 1;
+
+          if (currentUserId && ratingData.userId === currentUserId) {
+            groupedRatings[answerId].myRating = rating;
+          }
+        });
+
+        const summaries: Record<string, AnswerRatingSummary> = {};
+
+        Object.entries(groupedRatings).forEach(([answerId, group]) => {
+          summaries[answerId] = {
+            average: group.total / group.count,
+            count: group.count,
+            myRating: group.myRating,
+          };
+        });
+
+        setAnswerRatings(summaries);
+        setRatingError("");
+      },
+      (error) => {
+        console.log("ANSWER RATINGS LISTENER ERROR:", error);
+        setRatingError(error.message || "Failed to load answer ratings.");
+      },
+    );
+
+    return unsubscribe;
+  }, [id]);
+
   async function loadUserRole() {
     const user = auth.currentUser;
 
@@ -542,12 +632,22 @@ export default function ProblemDetailsScreen() {
         where("problemId", "==", id),
       );
 
-      const [commentsSnapshot, reactionsSnapshot, answersSnapshot] =
-        await Promise.all([
-          getDocs(commentsQuery),
-          getDocs(reactionsQuery),
-          getDocs(answersQuery),
-        ]);
+      const ratingsQuery = query(
+        collection(db, "answerRatings"),
+        where("problemId", "==", id),
+      );
+
+      const [
+        commentsSnapshot,
+        reactionsSnapshot,
+        answersSnapshot,
+        ratingsSnapshot,
+      ] = await Promise.all([
+        getDocs(commentsQuery),
+        getDocs(reactionsQuery),
+        getDocs(answersQuery),
+        getDocs(ratingsQuery),
+      ]);
 
       console.log(
         "RELATED DOCUMENTS:",
@@ -557,25 +657,26 @@ export default function ProblemDetailsScreen() {
         reactionsSnapshot.size,
         "answers:",
         answersSnapshot.size,
+        "answer ratings:",
+        ratingsSnapshot.size,
       );
 
-      const batch = writeBatch(db);
+      const documentsToDelete = [
+        doc(db, "problems", id),
+        ...commentsSnapshot.docs.map((item) => item.ref),
+        ...reactionsSnapshot.docs.map((item) => item.ref),
+        ...answersSnapshot.docs.map((item) => item.ref),
+        ...ratingsSnapshot.docs.map((item) => item.ref),
+      ];
 
-      batch.delete(doc(db, "problems", id));
-
-      commentsSnapshot.docs.forEach((commentDoc) => {
-        batch.delete(commentDoc.ref);
-      });
-
-      reactionsSnapshot.docs.forEach((reactionDoc) => {
-        batch.delete(reactionDoc.ref);
-      });
-
-      answersSnapshot.docs.forEach((answerDoc) => {
-        batch.delete(answerDoc.ref);
-      });
-
-      await batch.commit();
+      // Firestore batches support at most 500 writes.
+      for (let index = 0; index < documentsToDelete.length; index += 450) {
+        const batch = writeBatch(db);
+        documentsToDelete
+          .slice(index, index + 450)
+          .forEach((documentRef) => batch.delete(documentRef));
+        await batch.commit();
+      }
 
       console.log("PROBLEM DELETE SUCCESS:", id);
 
@@ -895,6 +996,60 @@ export default function ProblemDetailsScreen() {
   }
 
   /*
+   * RATE AGRICULTURIST ANSWER
+   */
+  async function handleRateAnswer(answer: Answer, rating: number) {
+    const user = auth.currentUser;
+
+    setRatingError("");
+
+    if (!user) {
+      setRatingError("You must be logged in to rate an answer.");
+      return;
+    }
+
+    if (userRole !== "farmer") {
+      setRatingError("Only farmers can rate agriculturist answers.");
+      return;
+    }
+
+    if (user.uid === answer.userId) {
+      setRatingError("You cannot rate your own answer.");
+      return;
+    }
+
+    if (!id || !Number.isInteger(rating) || rating < 1 || rating > 5) {
+      setRatingError("Please select a valid rating from 1 to 5.");
+      return;
+    }
+
+    try {
+      setRatingLoadingAnswerId(answer.id);
+
+      const ratingRef = doc(db, "answerRatings", `${answer.id}_${user.uid}`);
+      const existingRating = await getDoc(ratingRef);
+
+      await setDoc(
+        ratingRef,
+        {
+          problemId: id,
+          answerId: answer.id,
+          userId: user.uid,
+          rating,
+          ...(!existingRating.exists() ? { createdAt: serverTimestamp() } : {}),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      );
+    } catch (error: any) {
+      console.log("RATE ANSWER ERROR:", error);
+      setRatingError(error.message || "Failed to submit your rating.");
+    } finally {
+      setRatingLoadingAnswerId(null);
+    }
+  }
+
+  /*
    * START ANSWER EDIT
    */
   function handleStartEditAnswer(answer: Answer) {
@@ -984,7 +1139,25 @@ export default function ProblemDetailsScreen() {
     try {
       setAnswerActionLoading(true);
 
-      await deleteDoc(doc(db, "answers", answer.id));
+      const answerRatingsQuery = query(
+        collection(db, "answerRatings"),
+        where("answerId", "==", answer.id),
+      );
+      const answerRatingsSnapshot = await getDocs(answerRatingsQuery);
+
+      const documentsToDelete = [
+        doc(db, "answers", answer.id),
+        ...answerRatingsSnapshot.docs.map((ratingDoc) => ratingDoc.ref),
+      ];
+
+      // Delete in chunks to stay below Firestore's 500-write batch limit.
+      for (let index = 0; index < documentsToDelete.length; index += 450) {
+        const batch = writeBatch(db);
+        documentsToDelete
+          .slice(index, index + 450)
+          .forEach((documentRef) => batch.delete(documentRef));
+        await batch.commit();
+      }
 
       if (editingAnswerId === answer.id) {
         handleCancelEditAnswer();
@@ -1443,6 +1616,10 @@ export default function ProblemDetailsScreen() {
             Agriculturist Answers ({answers.length})
           </Text>
 
+          {ratingError !== "" && (
+            <Text style={styles.answerRatingError}>{ratingError}</Text>
+          )}
+
           {userRole === "agriculturist" && (
             <>
               <TextInput
@@ -1505,6 +1682,8 @@ export default function ProblemDetailsScreen() {
               const answerUpdatedDate = formatDateTime(answer.updatedAt);
 
               const isAnswerOwner = currentUserId === answer.userId;
+              const ratingSummary = answerRatings[answer.id];
+              const myRating = ratingSummary?.myRating ?? 0;
 
               const isProblemOwner = currentUserId === problem.userId;
 
@@ -1597,6 +1776,66 @@ export default function ProblemDetailsScreen() {
                       )}
                     </>
                   )}
+
+                  <View style={styles.answerRatingBox}>
+                    <View style={styles.answerRatingHeader}>
+                      <Text style={styles.answerRatingTitle}>
+                        Answer Rating
+                      </Text>
+                      <Text style={styles.answerRatingAverage}>
+                        {ratingSummary && ratingSummary.count > 0
+                          ? `${ratingSummary.average.toFixed(1)} / 5`
+                          : "Not rated yet"}
+                      </Text>
+                    </View>
+
+                    <Text style={styles.answerRatingCount}>
+                      {ratingSummary?.count ?? 0}{" "}
+                      {(ratingSummary?.count ?? 0) === 1 ? "rating" : "ratings"}
+                    </Text>
+
+                    {userRole === "farmer" && !isAnswerOwner ? (
+                      <>
+                        <View style={styles.answerRatingStars}>
+                          {[1, 2, 3, 4, 5].map((star) => (
+                            <Pressable
+                              key={star}
+                              onPress={() => handleRateAnswer(answer, star)}
+                              disabled={ratingLoadingAnswerId === answer.id}
+                              style={styles.answerRatingStarButton}
+                            >
+                              <Text
+                                style={[
+                                  styles.answerRatingStar,
+                                  star <= myRating &&
+                                    styles.answerRatingStarSelected,
+                                  ratingLoadingAnswerId === answer.id &&
+                                    styles.disabledButton,
+                                ]}
+                              >
+                                {star <= myRating ? "★" : "☆"}
+                              </Text>
+                            </Pressable>
+                          ))}
+                        </View>
+                        <Text style={styles.answerRatingHint}>
+                          {myRating > 0
+                            ? `Your rating: ${myRating}/5 · Tap to update`
+                            : "Tap a star to rate this answer"}
+                        </Text>
+                      </>
+                    ) : isAnswerOwner ? (
+                      <Text style={styles.answerRatingHint}>
+                        You cannot rate your own answer.
+                      </Text>
+                    ) : null}
+
+                    {ratingLoadingAnswerId === answer.id && (
+                      <Text style={styles.answerRatingHint}>
+                        Saving rating...
+                      </Text>
+                    )}
+                  </View>
                 </View>
               );
             })
@@ -1850,8 +2089,8 @@ export default function ProblemDetailsScreen() {
             <Text style={styles.deleteModalTitle}>Delete Problem?</Text>
 
             <Text style={styles.deleteModalMessage}>
-              This will permanently delete this problem and its related
-              comments, reactions, and agriculturist answers.
+              This will permanently delete this problem, its comments,
+              reactions, agriculturist answers, and answer ratings.
             </Text>
 
             {deleteError !== "" && (
@@ -2716,6 +2955,71 @@ const styles = StyleSheet.create({
     color: "#333333",
   },
 
+  answerRatingBox: {
+    marginTop: 14,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: "#d8ead8",
+  },
+
+  answerRatingHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 8,
+  },
+
+  answerRatingTitle: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#333333",
+  },
+
+  answerRatingAverage: {
+    fontSize: 13,
+    fontWeight: "800",
+    color: "#2e7d32",
+  },
+
+  answerRatingCount: {
+    fontSize: 11,
+    color: "#777777",
+    marginTop: 3,
+  },
+
+  answerRatingStars: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginTop: 5,
+    gap: 4,
+  },
+
+  answerRatingStarButton: {
+    paddingHorizontal: 3,
+    paddingVertical: 2,
+  },
+
+  answerRatingStar: {
+    fontSize: 28,
+    color: "#bdbdbd",
+  },
+
+  answerRatingStarSelected: {
+    color: "#f5a623",
+  },
+
+  answerRatingHint: {
+    fontSize: 11,
+    color: "#777777",
+    marginTop: 4,
+  },
+
+  answerRatingError: {
+    fontSize: 11,
+    color: "#d32f2f",
+    marginTop: 5,
+  },
+
   infoBox: {
     marginBottom: 5,
   },
@@ -2891,7 +3195,6 @@ const styles = StyleSheet.create({
     color: "#555555",
     fontWeight: "700",
   },
-
   deleteConfirmButton: {
     flex: 1,
     backgroundColor: "#d32f2f",

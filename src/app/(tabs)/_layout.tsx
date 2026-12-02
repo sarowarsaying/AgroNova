@@ -24,6 +24,7 @@ export default function TabsLayout() {
           <Text style={styles.icon}>⌂</Text>
           <Text style={styles.label}>Home</Text>
         </Pressable>
+
         <Pressable
           style={styles.navItem}
           onPress={() => router.push("/problem")}
@@ -31,12 +32,21 @@ export default function TabsLayout() {
           <Text style={styles.icon}>📋</Text>
           <Text style={styles.label}>Problems</Text>
         </Pressable>
+
         <Pressable
           style={styles.navItem}
           onPress={() => router.push("/report-problem")}
         >
           <Text style={styles.icon}>＋</Text>
           <Text style={styles.label}>Report</Text>
+        </Pressable>
+
+        <Pressable
+          style={styles.navItem}
+          onPress={() => router.push("/explore")}
+        >
+          <Text style={styles.icon}>🔍</Text>
+          <Text style={styles.label}>Explore</Text>
         </Pressable>
 
         <Pressable
@@ -67,30 +77,31 @@ const styles = StyleSheet.create({
   },
 
   navbar: {
-    height: 70,
+    minHeight: 70,
     borderTopWidth: 1,
     borderTopColor: "#dddddd",
     backgroundColor: "#ffffff",
     flexDirection: "row",
     justifyContent: "space-around",
     alignItems: "center",
-    paddingHorizontal: 10,
+    paddingHorizontal: 4,
   },
 
   navItem: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
+    paddingVertical: 8,
   },
 
   icon: {
-    fontSize: 22,
+    fontSize: 20,
     color: "#2e7d32",
     marginBottom: 3,
   },
 
   label: {
-    fontSize: 12,
+    fontSize: 10,
     fontWeight: "600",
     color: "#333333",
   },

@@ -1,9 +1,11 @@
 import GoogleMap from "@/components/google-map.web";
+import * as ImageManipulator from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
 import * as Location from "expo-location";
 import { useState } from "react";
 import {
   Image,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -86,12 +88,135 @@ type AIAnalysis = {
   warningSigns: string;
 };
 
+/*
+ * Compress and convert the selected image to JPEG before Cloudinary upload.
+ * This keeps uploads below Cloudinary Free's 10 MB per-file limit.
+ */
+async function uploadImageToCloudinary(uri: string): Promise<string> {
+  const cloudName = "iciv2cen";
+  const uploadPreset = "agronova_upload";
+  const MAX_SIZE = 9 * 1024 * 1024; // 9 MB safety margin
+
+  // Read the original image dimensions.
+  const dimensions = await new Promise<{ width: number; height: number }>(
+    (resolve, reject) => {
+      Image.getSize(
+        uri,
+        (width, height) => resolve({ width, height }),
+        (error) => reject(error),
+      );
+    },
+  );
+
+  // Resize large images to a maximum side of 1600px.
+  const longestSide = Math.max(dimensions.width, dimensions.height);
+  const initialScale = Math.min(1, 1600 / longestSide);
+  const baseWidth = Math.max(1, Math.round(dimensions.width * initialScale));
+  const baseHeight = Math.max(1, Math.round(dimensions.height * initialScale));
+
+  // Retry with lower dimensions and quality if the first result is too large.
+  const attempts = [
+    { scale: 1, quality: 0.78 },
+    { scale: 0.85, quality: 0.68 },
+    { scale: 0.7, quality: 0.58 },
+    { scale: 0.55, quality: 0.5 },
+  ];
+
+  let compressedBlob: Blob | null = null;
+
+  for (const attempt of attempts) {
+    const width = Math.max(1, Math.round(baseWidth * attempt.scale));
+    const height = Math.max(1, Math.round(baseHeight * attempt.scale));
+
+    const compressedImage = await ImageManipulator.manipulateAsync(
+      uri,
+      [{ resize: { width, height } }],
+      {
+        compress: attempt.quality,
+        format: ImageManipulator.SaveFormat.JPEG,
+      },
+    );
+
+    const compressedResponse = await fetch(compressedImage.uri);
+
+    if (!compressedResponse.ok) {
+      throw new Error("Could not prepare the selected image for upload.");
+    }
+
+    const blob = await compressedResponse.blob();
+    compressedBlob = blob;
+
+    console.log(
+      "Compressed image size:",
+      (blob.size / (1024 * 1024)).toFixed(2),
+      "MB",
+    );
+
+    if (blob.size <= MAX_SIZE) {
+      break;
+    }
+  }
+
+  if (!compressedBlob || compressedBlob.size > MAX_SIZE) {
+    throw new Error(
+      "Image is still larger than 9 MB after compression. Please select a smaller image.",
+    );
+  }
+
+  // Upload the compressed JPEG. No format whitelist is required in Cloudinary.
+  const formData = new FormData();
+
+  formData.append("file", compressedBlob, `problem-${Date.now()}.jpg`);
+
+  formData.append("upload_preset", uploadPreset);
+
+  const response = await fetch(
+    `https://api.cloudinary.com/v1_1/${cloudName}/image/upload`,
+    {
+      method: "POST",
+      body: formData,
+    },
+  );
+
+  const result = await response.json();
+
+  if (!response.ok || !result.secure_url) {
+    console.error("CLOUDINARY UPLOAD ERROR:", result);
+
+    throw new Error(
+      result.error?.message || "Image upload to Cloudinary failed.",
+    );
+  }
+
+  console.log("CLOUDINARY IMAGE URL:", result.secure_url);
+
+  return result.secure_url as string;
+}
+
+function formatDate(date: Date): string {
+  return date.toLocaleDateString("en-GB", {
+    day: "2-digit",
+    month: "long",
+    year: "numeric",
+  });
+}
+
+function toDateKey(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 export default function ReportProblemScreen() {
   const [category, setCategory] = useState("");
   const [problemType, setProblemType] = useState("");
 
   const [problemTitle, setProblemTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [problemDate, setProblemDate] = useState<Date>(new Date());
+  const [calendarMonth, setCalendarMonth] = useState<Date>(new Date());
+  const [showDatePicker, setShowDatePicker] = useState(false);
   const [imageUri, setImageUri] = useState<string | null>(null);
 
   const [location, setLocation] = useState<Location.LocationObject | null>(
@@ -223,15 +348,23 @@ export default function ReportProblemScreen() {
       return;
     }
 
+    const currentUser = auth.currentUser;
+
+    if (!currentUser) {
+      setErrorMessage("You must be logged in to use AI analysis.");
+      return;
+    }
+
     try {
       setAiAnalyzing(true);
+
+      // Get a Firebase ID token for backend authentication.
+      const idToken = await currentUser.getIdToken();
 
       let imageBase64 = "";
       let imageMimeType = "";
 
-      /*
-       * If an image exists, convert it to Base64.
-       */
+      // Convert the selected image to Base64 when an image is available.
       if (imageUri) {
         const imageData = await convertImageToBase64(imageUri);
 
@@ -239,25 +372,22 @@ export default function ReportProblemScreen() {
         imageMimeType = imageData.mimeType;
 
         console.log("IMAGE ATTACHED TO AI ANALYSIS");
-
         console.log("IMAGE MIME TYPE:", imageMimeType);
-
         console.log("IMAGE BASE64 LENGTH:", imageBase64.length);
       }
 
+      // Send the request with the Firebase ID token.
       const response = await fetch("http://localhost:3000/api/ai/analyze", {
         method: "POST",
-
         headers: {
           "Content-Type": "application/json",
+          Authorization: `Bearer ${idToken}`,
         },
-
         body: JSON.stringify({
           category: category.trim(),
           type: problemType.trim(),
           title: problemTitle.trim(),
           description: description.trim(),
-
           imageBase64: imageBase64 || null,
           imageMimeType: imageMimeType || null,
         }),
@@ -284,16 +414,12 @@ export default function ReportProblemScreen() {
 
       setAiAnalysis({
         possibleProblem: data.analysis.possibleProblem,
-
         likelyCauses: data.analysis.likelyCauses,
-
         recommendedNextSteps: data.analysis.recommendedNextSteps,
-
         warningSigns: data.analysis.warningSigns,
       });
     } catch (error: any) {
       console.log("AI ANALYSIS ERROR:", error);
-
       setErrorMessage(
         error.message || "Could not connect to AgroNova AI server.",
       );
@@ -364,6 +490,16 @@ export default function ReportProblemScreen() {
       const reporterName = username || fullName || user.email || "User";
 
       /*
+       * Upload the selected image to Cloudinary before saving the report.
+       * Keep the local imageUri for preview and Gemini AI analysis.
+       */
+      let uploadedImageUrl: string | null = null;
+
+      if (imageUri) {
+        uploadedImageUrl = await uploadImageToCloudinary(imageUri);
+      }
+
+      /*
        * Create problem document.
        */
       const problemRef = await addDoc(collection(db, "problems"), {
@@ -406,7 +542,7 @@ export default function ReportProblemScreen() {
         reporterName: fullName || reporterName,
 
         // Media
-        imageUri: imageUri || null,
+        imageUri: uploadedImageUrl,
 
         // Location
         location: location
@@ -417,7 +553,10 @@ export default function ReportProblemScreen() {
             }
           : null,
 
-        // Time
+        // Date when the user first noticed the problem.
+        problemDate: toDateKey(problemDate),
+
+        // Time the report was submitted.
         createdAt: serverTimestamp(),
       });
 
@@ -436,6 +575,8 @@ export default function ReportProblemScreen() {
       setProblemType("");
       setProblemTitle("");
       setDescription("");
+      setProblemDate(new Date());
+      setCalendarMonth(new Date());
       setImageUri(null);
       setLocation(null);
       setAiAnalysis(null);
@@ -617,6 +758,33 @@ export default function ReportProblemScreen() {
             />
           </View>
 
+          {/* DATE PICKER */}
+
+          <View style={styles.fieldContainer}>
+            <ThemedText style={styles.label}>
+              Date Problem Was Noticed *
+            </ThemedText>
+
+            <Pressable
+              style={styles.datePickerButton}
+              onPress={() => {
+                setCalendarMonth(
+                  new Date(
+                    problemDate.getFullYear(),
+                    problemDate.getMonth(),
+                    1,
+                  ),
+                );
+                setShowDatePicker(true);
+              }}
+            >
+              <Text style={styles.datePickerButtonText}>
+                📅 {formatDate(problemDate)}
+              </Text>
+              <Text style={styles.datePickerHint}>Change date</Text>
+            </Pressable>
+          </View>
+
           {/* IMAGE */}
 
           <View style={styles.fieldContainer}>
@@ -789,6 +957,163 @@ export default function ReportProblemScreen() {
             </View>
           )}
         </ScrollView>
+
+        <Modal
+          visible={showDatePicker}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setShowDatePicker(false)}
+        >
+          <View style={styles.calendarOverlay}>
+            <View style={styles.calendarCard}>
+              <View style={styles.calendarHeader}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Previous month"
+                  style={styles.monthArrow}
+                  onPress={() =>
+                    setCalendarMonth(
+                      new Date(
+                        calendarMonth.getFullYear(),
+                        calendarMonth.getMonth() - 1,
+                        1,
+                      ),
+                    )
+                  }
+                >
+                  <Text style={styles.monthArrowText}>‹</Text>
+                </Pressable>
+
+                <Text style={styles.calendarMonthText}>
+                  {calendarMonth.toLocaleDateString("en-US", {
+                    month: "long",
+                    year: "numeric",
+                  })}
+                </Text>
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Next month"
+                  style={styles.monthArrow}
+                  onPress={() =>
+                    setCalendarMonth(
+                      new Date(
+                        calendarMonth.getFullYear(),
+                        calendarMonth.getMonth() + 1,
+                        1,
+                      ),
+                    )
+                  }
+                >
+                  <Text style={styles.monthArrowText}>›</Text>
+                </Pressable>
+              </View>
+
+              <View style={styles.calendarWeekRow}>
+                {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(
+                  (day) => (
+                    <View key={day} style={styles.calendarWeekCell}>
+                      <Text style={styles.calendarWeekText}>{day}</Text>
+                    </View>
+                  ),
+                )}
+              </View>
+
+              <View style={styles.calendarGrid}>
+                {Array.from(
+                  {
+                    length: new Date(
+                      calendarMonth.getFullYear(),
+                      calendarMonth.getMonth(),
+                      1,
+                    ).getDay(),
+                  },
+                  (_, index) => (
+                    <View
+                      key={`empty-${index}`}
+                      style={styles.calendarDayCell}
+                    />
+                  ),
+                )}
+
+                {Array.from(
+                  {
+                    length: new Date(
+                      calendarMonth.getFullYear(),
+                      calendarMonth.getMonth() + 1,
+                      0,
+                    ).getDate(),
+                  },
+                  (_, index) => {
+                    const dayNumber = index + 1;
+                    const date = new Date(
+                      calendarMonth.getFullYear(),
+                      calendarMonth.getMonth(),
+                      dayNumber,
+                    );
+                    const isSelected =
+                      toDateKey(date) === toDateKey(problemDate);
+                    const isToday = toDateKey(date) === toDateKey(new Date());
+
+                    return (
+                      <View key={dayNumber} style={styles.calendarDayCell}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={formatDate(date)}
+                          style={[
+                            styles.calendarDayButton,
+                            isSelected && styles.calendarSelectedDay,
+                            !isSelected && isToday && styles.calendarToday,
+                          ]}
+                          onPress={() => {
+                            setProblemDate(date);
+                            setShowDatePicker(false);
+                            setSubmitted(false);
+                          }}
+                        >
+                          <Text
+                            style={[
+                              styles.calendarDayText,
+                              isSelected && styles.calendarSelectedDayText,
+                              !isSelected &&
+                                isToday &&
+                                styles.calendarTodayText,
+                            ]}
+                          >
+                            {dayNumber}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    );
+                  },
+                )}
+              </View>
+
+              <View style={styles.calendarFooter}>
+                <Pressable
+                  style={styles.calendarCancelButton}
+                  onPress={() => setShowDatePicker(false)}
+                >
+                  <Text style={styles.calendarCancelText}>Cancel</Text>
+                </Pressable>
+                <Pressable
+                  style={styles.calendarTodayButton}
+                  onPress={() => {
+                    const today = new Date();
+                    setProblemDate(today);
+                    setCalendarMonth(
+                      new Date(today.getFullYear(), today.getMonth(), 1),
+                    );
+                    setShowDatePicker(false);
+                    setSubmitted(false);
+                  }}
+                >
+                  <Text style={styles.calendarTodayButtonText}>Today</Text>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        </Modal>
       </SafeAreaView>
     </ThemedView>
   );
@@ -817,6 +1142,165 @@ const styles = StyleSheet.create({
   description: {
     textAlign: "center",
     marginBottom: 12,
+  },
+
+  datePickerButton: {
+    minHeight: 52,
+    borderWidth: 1,
+    borderColor: "#CCCCCC",
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: "#FFFFFF",
+  },
+
+  datePickerButtonText: {
+    color: "#222222",
+    fontSize: 15,
+    fontWeight: "600",
+  },
+
+  datePickerHint: {
+    color: "#2E7D32",
+    fontSize: 13,
+    fontWeight: "600",
+  },
+
+  calendarOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0, 0, 0, 0.45)",
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 20,
+  },
+
+  calendarCard: {
+    width: "100%",
+    maxWidth: 380,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 18,
+    padding: 18,
+    elevation: 8,
+  },
+
+  calendarHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 18,
+  },
+
+  monthArrow: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: "#EAF5EA",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  monthArrowText: {
+    color: "#2E7D32",
+    fontSize: 30,
+    lineHeight: 34,
+  },
+
+  calendarMonthText: {
+    color: "#222222",
+    fontSize: 18,
+    fontWeight: "700",
+  },
+
+  calendarWeekRow: {
+    flexDirection: "row",
+    marginBottom: 8,
+  },
+
+  calendarWeekCell: {
+    width: "14.2857%",
+    alignItems: "center",
+    paddingVertical: 8,
+  },
+
+  calendarWeekText: {
+    color: "#777777",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+
+  calendarGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+  },
+
+  calendarDayCell: {
+    width: "14.2857%",
+    aspectRatio: 1,
+    padding: 2,
+  },
+
+  calendarDayButton: {
+    flex: 1,
+    borderRadius: 24,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  calendarDayText: {
+    color: "#222222",
+    fontSize: 14,
+  },
+
+  calendarSelectedDay: {
+    backgroundColor: "#2E7D32",
+  },
+
+  calendarSelectedDayText: {
+    color: "#FFFFFF",
+    fontWeight: "700",
+  },
+
+  calendarToday: {
+    borderWidth: 1,
+    borderColor: "#2E7D32",
+  },
+
+  calendarTodayText: {
+    color: "#2E7D32",
+    fontWeight: "700",
+  },
+
+  calendarFooter: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    gap: 12,
+    marginTop: 18,
+  },
+
+  calendarCancelButton: {
+    paddingVertical: 11,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    backgroundColor: "#EEEEEE",
+  },
+
+  calendarCancelText: {
+    color: "#444444",
+    fontWeight: "600",
+  },
+
+  calendarTodayButton: {
+    paddingVertical: 11,
+    paddingHorizontal: 18,
+    borderRadius: 8,
+    backgroundColor: "#2E7D32",
+  },
+
+  calendarTodayButtonText: {
+    color: "#FFFFFF",
+    fontWeight: "700",
   },
 
   fieldContainer: {
