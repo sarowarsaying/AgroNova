@@ -1,0 +1,32 @@
+services:
+  agronova-server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+
+    container_name: agronova-server
+
+    ports:
+      - "3000:3000"
+
+    env_file:
+      - ./server/.env
+
+    environment:
+      PORT: 3000
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/firebase-service-account.json
+
+    volumes:
+      - ./server/serviceAccountKey.json:/run/secrets/firebase-service-account.json:ro
+
+    restart: unless-stopped
+
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 10s
+      retries: 3

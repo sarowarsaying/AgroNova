@@ -1,0 +1,17 @@
+.git
+.github
+node_modules
+**/node_modules
+.expo
+**/.expo
+
+.env
+.env.*
+**/.env
+**/.env.*
+
+serviceAccountKey.json
+**/serviceAccountKey.json
+
+*.log
+.DS_Store

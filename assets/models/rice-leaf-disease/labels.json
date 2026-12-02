@@ -1,0 +1,28 @@
+{
+  "crop": "rice-disease",
+  "task": "classify",
+  "imgsz": 640,
+  "inputShape": [
+    1,
+    640,
+    640,
+    3
+  ],
+  "outputShape": [
+    1,
+    8
+  ],
+  "softmaxed": true,
+  "preprocess": "centercrop",
+  "preprocessVerified": true,
+  "names": [
+    "Rice__Bacterial_Leaf_Blight",
+    "Rice__Brown_Spot",
+    "Rice__Healthy_Leaf",
+    "Rice__Leaf_Blast",
+    "Rice__Leaf_Scald",
+    "Rice__Narrow_Brown_Leaf_Spot",
+    "Rice__Rice_Hispa",
+    "Rice__Sheath_Blight"
+  ]
+}

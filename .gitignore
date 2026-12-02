@@ -23,3 +23,10 @@ Thumbs.db
 # R / data files
 .RData
 .Rhistory
+# Firebase credentials
+serviceAccountKey.json
+**/serviceAccountKey.json
+
+# Nested environment files
+**/.env
+**/.env.*

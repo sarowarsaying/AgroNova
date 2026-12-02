@@ -1,4 +1,6 @@
 import GoogleMap from "@/components/google-map.web";
+import type { RiceDiseasePrediction } from "@/components/rice-disease-types";
+import RiceDiseasePredictor from "@/components/RiceDiseasePredictor";
 import * as ImageManipulator from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
 import * as Location from "expo-location";
@@ -218,6 +220,8 @@ export default function ReportProblemScreen() {
   const [calendarMonth, setCalendarMonth] = useState<Date>(new Date());
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [imageUri, setImageUri] = useState<string | null>(null);
+  const [riceDiseasePrediction, setRiceDiseasePrediction] =
+    useState<RiceDiseasePrediction | null>(null);
 
   const [location, setLocation] = useState<Location.LocationObject | null>(
     null,
@@ -250,6 +254,7 @@ export default function ReportProblemScreen() {
 
     if (!result.canceled) {
       setImageUri(result.assets[0].uri);
+      setRiceDiseasePrediction(null);
       setSubmitted(false);
       setErrorMessage("");
       setAiAnalysis(null);
@@ -514,6 +519,17 @@ export default function ReportProblemScreen() {
 
         description: description.trim(),
 
+        // Offline rice disease model prediction
+        riceDiseasePrediction: riceDiseasePrediction
+          ? {
+              className: riceDiseasePrediction.className,
+              label: riceDiseasePrediction.label,
+              confidence: riceDiseasePrediction.confidence,
+              model: riceDiseasePrediction.model,
+              predictedAt: serverTimestamp(),
+            }
+          : null,
+
         // AI analysis
         aiAnalysis: aiAnalysis
           ? {
@@ -578,6 +594,7 @@ export default function ReportProblemScreen() {
       setProblemDate(new Date());
       setCalendarMonth(new Date());
       setImageUri(null);
+      setRiceDiseasePrediction(null);
       setLocation(null);
       setAiAnalysis(null);
       setErrorMessage("");
@@ -645,6 +662,7 @@ export default function ReportProblemScreen() {
                       setCategory(item.id);
 
                       setProblemType("");
+                      setRiceDiseasePrediction(null);
 
                       setShowCategoryOptions(false);
 
@@ -701,6 +719,7 @@ export default function ReportProblemScreen() {
                       style={styles.option}
                       onPress={() => {
                         setProblemType(type);
+                        setRiceDiseasePrediction(null);
 
                         setShowTypeOptions(false);
 
@@ -810,6 +829,7 @@ export default function ReportProblemScreen() {
                   style={styles.removeImageButton}
                   onPress={() => {
                     setImageUri(null);
+                    setRiceDiseasePrediction(null);
                     setSubmitted(false);
                     setAiAnalysis(null);
                   }}
@@ -819,6 +839,14 @@ export default function ReportProblemScreen() {
               </View>
             )}
           </View>
+
+          {/* OFFLINE TENSORFLOW LITE RICE DISEASE PREDICTION */}
+          {category === "crop" && problemType === "Rice" && imageUri && (
+            <RiceDiseasePredictor
+              imageUri={imageUri}
+              onPredictionChange={setRiceDiseasePrediction}
+            />
+          )}
 
           {/* LOCATION */}
 
