@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "../config/api";
 import { router } from "expo-router";
 import { useState } from "react";
 import {
@@ -57,7 +58,7 @@ export default function AIAssistantScreen() {
     setLoading(true);
 
     try {
-      const response = await fetch("http://localhost:3000/api/ai/chat", {
+      const response = await fetch(`${API_BASE_URL}/api/ai/chat`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

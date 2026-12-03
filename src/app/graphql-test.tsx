@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "../config/api";
 import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
@@ -37,7 +38,7 @@ export default function GraphQLTestScreen() {
     try {
       const token = await user.getIdToken();
 
-      const response = await fetch("http://localhost:3000/graphql", {
+      const response = await fetch(`${API_BASE_URL}/graphql`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

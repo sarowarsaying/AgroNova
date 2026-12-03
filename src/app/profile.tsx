@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "../config/api";
 import { router, useLocalSearchParams } from "expo-router";
 import { onAuthStateChanged } from "firebase/auth";
 import {
@@ -125,7 +126,7 @@ export default function UserProfileScreen() {
       return;
     }
 
-    const apiBaseUrl = process.env.EXPO_PUBLIC_API_BASE_URL?.trim().replace(/\/+$/, "");
+    const apiBaseUrl = API_BASE_URL;
 
     if (!apiBaseUrl) {
       Alert.alert(
