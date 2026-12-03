@@ -47,6 +47,12 @@
         "projectId": "cb72d0df-3e7d-4c00-a65b-0cbbf41a21c0"
       }
     },
-    "owner": "team-agronova"
+    "owner": "team-agronova",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/cb72d0df-3e7d-4c00-a65b-0cbbf41a21c0"
+    }
   }
 }
