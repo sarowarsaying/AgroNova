@@ -6,7 +6,7 @@
   "type": "commonjs",
   "scripts": {
     "start": "node server.js",
-    "check": "node --check server.js && node --check graphql.js",
+    "check": "node --check server.js && node --check graphql.js && node --check reports.js",
     "test": "npm run check"
   },
   "dependencies": {
@@ -16,6 +16,7 @@
     "express": "^5.2.1",
     "firebase-admin": "^14.5.0",
     "graphql": "^17.1.0",
-    "graphql-http": "^1.23.1"
+    "graphql-http": "^1.23.1",
+    "pdfkit": "^0.21.0"
   }
 }

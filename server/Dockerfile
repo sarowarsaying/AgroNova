@@ -7,6 +7,7 @@ RUN npm ci --omit=dev
 
 COPY server/server.js ./server.js
 COPY server/graphql.js ./graphql.js
+COPY server/reports.js ./reports.js
 
 ENV NODE_ENV=production
 ENV PORT=3000

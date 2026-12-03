@@ -9,6 +9,7 @@ const { GoogleGenAI, Type } = require("@google/genai");
 
 // GraphQL
 const { registerGraphQL } = require("./graphql");
+const { registerReportRoutes } = require("./reports");
 
 dotenv.config();
 
@@ -94,6 +95,8 @@ async function verifyFirebaseToken(req, res, next) {
     });
   }
 }
+
+registerReportRoutes(app, firebaseAuth);
 
 // --------------------------------------------------
 // Public Server Health Check

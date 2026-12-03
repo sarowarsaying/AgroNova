@@ -12,6 +12,8 @@ import {
   where,
 } from "firebase/firestore";
 import { useEffect, useState } from "react";
+import * as FileSystem from "expo-file-system/legacy";
+import * as Sharing from "expo-sharing";
 import {
   ActivityIndicator,
   Alert,
@@ -84,6 +86,7 @@ export default function UserProfileScreen() {
     "idle" | "checking" | "available" | "taken" | "error"
   >("idle");
   const [saving, setSaving] = useState(false);
+  const [reportDownloading, setReportDownloading] = useState(false);
 
   /*
    * WAIT FOR FIREBASE AUTH
@@ -115,6 +118,73 @@ export default function UserProfileScreen() {
 
   const currentUserId = authUserId;
   const isCurrentUser = currentUserId === uid;
+
+  const handleDownloadProblemReport = async () => {
+    if (!isCurrentUser || !auth.currentUser) {
+      Alert.alert("Access denied", "You can only download your own report.");
+      return;
+    }
+
+    const apiBaseUrl = process.env.EXPO_PUBLIC_API_BASE_URL?.trim().replace(/\/+$/, "");
+
+    if (!apiBaseUrl) {
+      Alert.alert(
+        "Backend configuration required",
+        "The report service address has not been configured yet."
+      );
+      return;
+    }
+
+    if (!FileSystem.documentDirectory) {
+      Alert.alert("Error", "Phone storage is not available.");
+      return;
+    }
+
+    try {
+      setReportDownloading(true);
+
+      const token = await auth.currentUser.getIdToken();
+
+      const result = await FileSystem.downloadAsync(
+        apiBaseUrl + "/api/reports/my-problems",
+        FileSystem.documentDirectory + "agronova-my-problem-history.pdf",
+        {
+          headers: {
+            Authorization: "Bearer " + token,
+          },
+        }
+      );
+
+      if (result.status !== 200) {
+        throw new Error(
+          result.status === 401
+            ? "Your login session has expired. Please log in again."
+            : "The report could not be generated. Please try again."
+        );
+      }
+
+      const sharingAvailable = await Sharing.isAvailableAsync();
+
+      if (!sharingAvailable) {
+        Alert.alert("Downloaded", "PDF saved to the app's document storage.");
+        return;
+      }
+
+      await Sharing.shareAsync(result.uri, {
+        mimeType: "application/pdf",
+        dialogTitle: "My AgroNova Problem History",
+        UTI: "com.adobe.pdf",
+      });
+    } catch (error) {
+      console.error("REPORT DOWNLOAD ERROR:", error);
+      Alert.alert(
+        "Report download failed",
+        error instanceof Error ? error.message : "Please try again later."
+      );
+    } finally {
+      setReportDownloading(false);
+    }
+  };
 
   const email =
     isCurrentUser && auth.currentUser ? auth.currentUser.email : null;
@@ -847,6 +917,39 @@ export default function UserProfileScreen() {
           </View>
         )}
       </View>
+
+      {isCurrentUser && (
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>My Reports</Text>
+
+          <Pressable
+            onPress={handleDownloadProblemReport}
+            disabled={reportDownloading}
+            style={{
+              backgroundColor: reportDownloading ? "#6b9b7b" : "#168344",
+              paddingVertical: 15,
+              paddingHorizontal: 16,
+              borderRadius: 12,
+              alignItems: "center",
+              flexDirection: "row",
+              justifyContent: "center",
+              opacity: reportDownloading ? 0.8 : 1,
+            }}
+          >
+            {reportDownloading ? (
+              <ActivityIndicator color="#ffffff" />
+            ) : (
+              <Text style={{ color: "#ffffff", fontWeight: "700", fontSize: 15 }}>
+                📄 Download Problem History PDF
+              </Text>
+            )}
+          </Pressable>
+
+          <Text style={{ color: "#777777", fontSize: 12, marginTop: 8 }}>
+            Generate a PDF of your reported agricultural problems.
+          </Text>
+        </View>
+      )}
 
       {/* REPORTED PROBLEMS */}
       <View style={styles.section}>
