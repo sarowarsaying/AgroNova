@@ -2,7 +2,7 @@ const express = require("express");
 const cors = require("cors");
 const dotenv = require("dotenv");
 
-const { initializeApp, applicationDefault } = require("firebase-admin/app");
+const { initializeApp, applicationDefault, cert } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
 
 const { GoogleGenAI, Type } = require("@google/genai");
@@ -28,8 +28,23 @@ app.use(express.json({ limit: "10mb" }));
 // Compatible with firebase-admin v14.5.0
 // --------------------------------------------------
 
+// Render and other non-Google hosts can provide the service account as
+// a secret JSON environment variable. Google-hosted environments continue
+// to use Application Default Credentials.
+let firebaseCredential = applicationDefault();
+
+if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+  try {
+    const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
+    firebaseCredential = cert(serviceAccount);
+  } catch (error) {
+    console.error("FIREBASE_SERVICE_ACCOUNT_JSON is not valid JSON:", error.message);
+    process.exit(1);
+  }
+}
+
 initializeApp({
-  credential: applicationDefault(),
+  credential: firebaseCredential,
 });
 
 const firebaseAuth = getAuth();
@@ -102,12 +117,15 @@ registerReportRoutes(app, firebaseAuth);
 // Public Server Health Check
 // --------------------------------------------------
 
-app.get("/", (req, res) => {
-  res.json({
+const healthCheck = (req, res) => {
+  res.status(200).json({
     success: true,
     message: "AgroNova AI server is running.",
   });
-});
+};
+
+app.get("/", healthCheck);
+app.get("/healthz", healthCheck);
 
 // --------------------------------------------------
 // Authenticated User Information
