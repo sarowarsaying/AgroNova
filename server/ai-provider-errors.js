@@ -5,9 +5,9 @@ function sanitizeProviderMessage(value) {
 
   return value
     .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[redacted-api-key]")
-    .replace(/Bearer\\s+[^\\s,}]+/gi, "Bearer [redacted]")
-    .replace(/((?:api[_-]?key|authorization|access[_-]?token|refresh[_-]?token)\\s*[:=]\\s*)(?:"[^"]*"|'[^']*'|[^\\s,}]+)/gi, "$1[redacted]")
-    .replace(/[\\r\\n]+/g, " ")
+    .replace(/Bearer\s+[^\s,}]+/gi, "Bearer [redacted]")
+    .replace(/((?:api[_-]?key|authorization|access[_-]?token|refresh[_-]?token)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,}]+)/gi, "$1[redacted]")
+    .replace(/[\r\n]+/g, " ")
     .slice(0, 280);
 }
 
