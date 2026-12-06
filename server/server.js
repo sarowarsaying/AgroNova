@@ -4,6 +4,9 @@ const dotenv = require("dotenv");
 
 const { initializeApp, applicationDefault, cert } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
+const { getFirestore } = require("firebase-admin/firestore");
+const { createVerifiedFirebaseTokenMiddleware } = require("./auth-middleware");
+const { syncPrivateProfile } = require("./private-profile-sync");
 const { describeAiProviderError } = require("./ai-provider-errors");
 
 const { GoogleGenAI, Type } = require("@google/genai");
@@ -72,47 +75,173 @@ const ai = new GoogleGenAI({
 // Firebase JWT Verification Middleware
 // --------------------------------------------------
 
-async function verifyFirebaseToken(req, res, next) {
-  try {
-    const authorization = req.headers.authorization;
-
-    if (!authorization || !authorization.startsWith("Bearer ")) {
-      return res.status(401).json({
-        success: false,
-        error: "Authentication required. Firebase ID token is missing.",
-      });
-    }
-
-    const idToken = authorization.substring(7).trim();
-
-    if (!idToken) {
-      return res.status(401).json({
-        success: false,
-        error: "Firebase ID token is empty.",
-      });
-    }
-
-    // Verify token signature, expiration and revocation status.
-    const decodedToken = await firebaseAuth.verifyIdToken(idToken, true);
-
-    // Make authenticated user information available to protected routes.
-    req.user = decodedToken;
-
-    next();
-  } catch (error) {
-    console.error(
-      "FIREBASE TOKEN VERIFICATION ERROR:",
-      error.code || error.message,
-    );
-
-    return res.status(401).json({
-      success: false,
-      error: "Invalid or expired authentication token. Please log in again.",
-    });
-  }
-}
+const verifyFirebaseToken =
+  createVerifiedFirebaseTokenMiddleware(firebaseAuth);
 
 registerReportRoutes(app, firebaseAuth);
+
+app.post("/api/profile/sync-private", verifyFirebaseToken, async (req, res) => {
+  try {
+    const userRecord = await firebaseAuth.getUser(req.user.uid);
+    await syncPrivateProfile(getFirestore(), req.user.uid, userRecord);
+
+    return res.status(200).json({ success: true });
+  } catch (error) {
+    if (error.code === "missing-email") {
+      return res.status(400).json({
+        success: false,
+        error: "The authenticated Firebase account has no email address.",
+      });
+    }
+
+    console.error("PRIVATE PROFILE SYNC FAILED:", {
+      operation: "private_profile_sync",
+      stage: "firestore_write",
+      errorName: error.name || "Error",
+      errorCode: error.code || "unknown",
+    });
+    return res.status(500).json({
+      success: false,
+      error: "Could not synchronize private account data.",
+    });
+  }
+});
+
+app.delete("/api/problems/:problemId", verifyFirebaseToken, async (req, res) => {
+  const { problemId } = req.params;
+  const db = getFirestore();
+  const problemRef = db.collection("problems").doc(problemId);
+  const jobRef = db.collection("problemDeletionJobs").doc(problemId);
+  const uid = req.user.uid;
+
+  try {
+    const [problemSnapshot, jobSnapshot] = await Promise.all([
+      problemRef.get(),
+      jobRef.get(),
+    ]);
+
+    if (problemSnapshot.exists) {
+      if (problemSnapshot.data().userId !== uid) {
+        return res.status(403).json({
+          success: false,
+          error: "Only the problem owner can delete this report.",
+        });
+      }
+
+      await jobRef.set({
+        ownerUid: uid,
+        status: "deleting",
+        updatedAt: new Date(),
+      }, { merge: true });
+    } else if (!jobSnapshot.exists || jobSnapshot.data().ownerUid !== uid) {
+      return res.status(404).json({
+        success: false,
+        error: "Problem not found.",
+      });
+    } else if (jobSnapshot.data().status === "complete") {
+      return res.status(200).json({ success: true });
+    }
+
+    const childCollections = [
+      "comments",
+      "reactions",
+      "answers",
+      "answerRatings",
+      "notifications",
+    ];
+    const answerIds = new Set();
+
+    for (const collectionName of childCollections) {
+      while (true) {
+        const snapshot = await db
+          .collection(collectionName)
+          .where("problemId", "==", problemId)
+          .limit(400)
+          .get();
+        if (snapshot.empty) break;
+
+        const batch = db.batch();
+        snapshot.docs.forEach((document) => {
+          if (collectionName === "answers") answerIds.add(document.id);
+          batch.delete(document.ref);
+        });
+        await batch.commit();
+      }
+    }
+
+    const answerIdList = [...answerIds];
+    for (let offset = 0; offset < answerIdList.length; offset += 30) {
+      const answerIdBatch = answerIdList.slice(offset, offset + 30);
+      while (true) {
+        const ratings = await db
+          .collection("answerRatings")
+          .where("answerId", "in", answerIdBatch)
+          .limit(400)
+          .get();
+        if (ratings.empty) break;
+
+        const batch = db.batch();
+        ratings.docs.forEach((rating) => batch.delete(rating.ref));
+        await batch.commit();
+      }
+    }
+
+    const remainingChildren = await Promise.all(
+      childCollections.map((collectionName) =>
+        db
+          .collection(collectionName)
+          .where("problemId", "==", problemId)
+          .limit(1)
+          .get(),
+      ),
+    );
+    if (
+      remainingChildren.some((snapshot) => !snapshot.empty)
+    ) {
+      throw new Error("Problem child cleanup verification failed.");
+    }
+
+    for (let offset = 0; offset < answerIdList.length; offset += 30) {
+      const ratings = await db
+        .collection("answerRatings")
+        .where("answerId", "in", answerIdList.slice(offset, offset + 30))
+        .limit(1)
+        .get();
+      if (!ratings.empty) {
+        throw new Error("Answer rating cleanup verification failed.");
+      }
+    }
+
+    await db.collection("privateProblemLocations").doc(problemId).delete();
+    await db.collection("publicProblems").doc(problemId).delete();
+    const privateLocation = await db
+      .collection("privateProblemLocations")
+      .doc(problemId)
+      .get();
+    const publicProblem = await db
+      .collection("publicProblems")
+      .doc(problemId)
+      .get();
+    if (privateLocation.exists || publicProblem.exists) {
+      throw new Error("Problem projection cleanup verification failed.");
+    }
+
+    await problemRef.delete();
+    await jobRef.set({
+      ownerUid: uid,
+      status: "complete",
+      updatedAt: new Date(),
+    });
+
+    return res.status(200).json({ success: true });
+  } catch (error) {
+    console.error("PROBLEM DELETE FAILED:", error.code || error.message);
+    return res.status(500).json({
+      success: false,
+      error: "Problem deletion is incomplete. You can safely retry.",
+    });
+  }
+});
 
 // --------------------------------------------------
 // Public Server Health Check
@@ -153,11 +282,39 @@ app.post("/api/ai/analyze", verifyFirebaseToken, async (req, res) => {
     const { category, type, title, description, imageBase64, imageMimeType } =
       req.body;
 
-    if (!title || !description) {
+    if (typeof title !== "string" || typeof description !== "string" ||
+        !title.trim() || !description.trim()) {
       return res.status(400).json({
         success: false,
         error: "Title and description are required.",
       });
+    }
+
+    if (title.length > 160 || description.length > 4000) {
+      return res.status(400).json({
+        success: false,
+        error: "Title or description is too long.",
+      });
+    }
+
+    if (imageBase64) {
+      if (typeof imageBase64 !== "string" || typeof imageMimeType !== "string") {
+        return res.status(400).json({ success: false, error: "Invalid image data." });
+      }
+
+      const allowedImageTypes = ["image/jpeg", "image/png", "image/webp"];
+      if (!allowedImageTypes.includes(imageMimeType)) {
+        return res.status(400).json({ success: false, error: "Unsupported image type." });
+      }
+
+      if (!/^[A-Za-z0-9+/]*={0,2}$/.test(imageBase64)) {
+        return res.status(400).json({ success: false, error: "Invalid Base64 image data." });
+      }
+
+      const decodedSize = Math.floor((imageBase64.length * 3) / 4);
+      if (decodedSize > 8 * 1024 * 1024) {
+        return res.status(400).json({ success: false, error: "Image is too large." });
+      }
     }
 
     const prompt = `
@@ -274,9 +431,6 @@ Important:
       },
     });
 
-    console.log("FINISH REASON:", response.candidates?.[0]?.finishReason);
-    console.log("USAGE:", response.usageMetadata);
-
     const rawText = response.text;
 
     if (!rawText || rawText.trim() === "") {
@@ -292,7 +446,6 @@ Important:
       analysis = JSON.parse(rawText);
     } catch (parseError) {
       console.error("AI JSON PARSE ERROR:", parseError);
-      console.error("RAW AI RESPONSE:", rawText);
 
       return res.status(500).json({
         success: false,
@@ -328,17 +481,24 @@ app.post("/api/ai/chat", verifyFirebaseToken, async (req, res) => {
   try {
     const { message, history = [] } = req.body;
 
-    if (!message || !message.trim()) {
+    if (typeof message !== "string" || !message.trim()) {
       return res.status(400).json({
         success: false,
         error: "Message is required.",
       });
     }
 
+    if (message.length > 4000) {
+      return res.status(400).json({
+        success: false,
+        error: "Message is too long.",
+      });
+    }
+
     const contents = [];
 
     if (Array.isArray(history)) {
-      for (const item of history) {
+      for (const item of history.slice(-20)) {
         if (!item?.role || !item?.text) {
           continue;
         }
@@ -438,8 +598,7 @@ replacement for a qualified agriculturist.
       });
     }
 
-    console.log("AI CHAT RESPONSE:", responseText);
-    console.log("CHAT USAGE:", response.usageMetadata);
+    console.log("AI CHAT COMPLETED");
 
     return res.json({
       success: true,
