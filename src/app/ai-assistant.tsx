@@ -1,6 +1,7 @@
 import { API_BASE_URL } from "../config/api";
 import { router } from "expo-router";
 import { useState } from "react";
+import { auth } from "@/firebase";
 import {
     ActivityIndicator,
     FlatList,
@@ -58,10 +59,17 @@ export default function AIAssistantScreen() {
     setLoading(true);
 
     try {
+      const user = auth.currentUser;
+      if (!user) {
+        throw new Error("Please log in before using the AI assistant.");
+      }
+
+      const token = await user.getIdToken();
       const response = await fetch(`${API_BASE_URL}/api/ai/chat`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           message,
@@ -69,26 +77,61 @@ export default function AIAssistantScreen() {
         }),
       });
 
-      const data = await response.json();
+      const responseText = await response.text();
+      let data: { success?: boolean; response?: string; error?: string } = {};
+      try {
+        data = JSON.parse(responseText);
+      } catch {
+        if (!response.ok) {
+          throw new Error(
+            "The AgroNova AI service is temporarily unavailable. Please try again shortly.",
+          );
+        }
+        throw new Error("The AI service returned an invalid response.");
+      }
 
       if (!response.ok || !data.success) {
-        throw new Error(data.error || "AI assistant failed to respond.");
+        if (response.status === 401) {
+          throw new Error("Your session expired. Please sign in again.");
+        }
+        if (response.status === 403) {
+          throw new Error(
+            data.error ||
+              "Verify your email address before using the AI assistant.",
+          );
+        }
+        throw new Error(
+          data.error ||
+            "The AI assistant could not respond. Please try again shortly.",
+        );
+      }
+      if (typeof data.response !== "string" || !data.response.trim()) {
+        throw new Error("The AI service returned an empty response.");
       }
 
       const assistantMessage: Message = {
         id: `${Date.now()}-assistant`,
         role: "assistant",
-        text: data.response,
+        text: data.response.trim(),
       };
 
       setMessages((current) => [...current, assistantMessage]);
     } catch (error) {
-      console.error("AI ASSISTANT ERROR:", error);
+      console.error("AI ASSISTANT ERROR:", {
+        name: error instanceof Error ? error.name : "UnknownError",
+        message:
+          error instanceof Error
+            ? error.message
+            : "AI request failed unexpectedly.",
+      });
 
       const errorMessage: Message = {
         id: `${Date.now()}-error`,
         role: "assistant",
-        text: "Sorry, I could not connect to AgroNova AI. Please make sure the AI server is running.",
+        text:
+          error instanceof Error
+            ? error.message
+            : "The AI assistant could not respond. Please try again shortly.",
       };
 
       setMessages((current) => [...current, errorMessage]);

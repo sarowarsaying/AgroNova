@@ -4,6 +4,7 @@ const dotenv = require("dotenv");
 
 const { initializeApp, applicationDefault, cert } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
+const { describeAiProviderError } = require("./ai-provider-errors");
 
 const { GoogleGenAI, Type } = require("@google/genai");
 
@@ -441,11 +442,16 @@ replacement for a qualified agriculturist.
       response: responseText.trim(),
     });
   } catch (error) {
-    console.error("GEMINI CHAT ERROR:", error);
+    const failure = describeAiProviderError(error);
+    console.error("GEMINI CHAT ERROR:", {
+      errorName: failure.errorName,
+      upstreamStatus: failure.upstreamStatus,
+      upstreamCode: failure.upstreamCode,
+    });
 
-    return res.status(500).json({
+    return res.status(failure.status).json({
       success: false,
-      error: "AI assistant failed to respond.",
+      error: failure.message,
     });
   }
 });

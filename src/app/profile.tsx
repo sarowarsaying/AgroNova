@@ -19,6 +19,7 @@ import {
   ActivityIndicator,
   Alert,
   Pressable,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -88,6 +89,8 @@ export default function UserProfileScreen() {
   >("idle");
   const [saving, setSaving] = useState(false);
   const [reportDownloading, setReportDownloading] = useState(false);
+  const [reportDownloadMessage, setReportDownloadMessage] = useState("");
+  const [reportDownloadFailed, setReportDownloadFailed] = useState(false);
 
   /*
    * WAIT FOR FIREBASE AUTH
@@ -122,62 +125,130 @@ export default function UserProfileScreen() {
 
   const handleDownloadProblemReport = async () => {
     if (!isCurrentUser || !auth.currentUser) {
-      Alert.alert("Access denied", "You can only download your own report.");
+      setReportDownloadFailed(true);
+      setReportDownloadMessage("You can only download your own report.");
       return;
     }
 
     const apiBaseUrl = API_BASE_URL;
 
     if (!apiBaseUrl) {
-      Alert.alert(
-        "Backend configuration required",
-        "The report service address has not been configured yet."
+      setReportDownloadFailed(true);
+      setReportDownloadMessage(
+        "The report service address has not been configured yet.",
       );
       return;
     }
 
-    if (!FileSystem.documentDirectory) {
-      Alert.alert("Error", "Phone storage is not available.");
+    if (Platform.OS !== "web" && !FileSystem.documentDirectory) {
+      setReportDownloadFailed(true);
+      setReportDownloadMessage("Phone storage is not available.");
       return;
     }
 
     try {
       setReportDownloading(true);
+      setReportDownloadMessage("");
+      setReportDownloadFailed(false);
 
       const token = await auth.currentUser.getIdToken();
+      const reportUrl = `${apiBaseUrl}/api/reports/my-problems`;
 
-      const result = await FileSystem.downloadAsync(
-        apiBaseUrl + "/api/reports/my-problems",
-        FileSystem.documentDirectory + "agronova-my-problem-history.pdf",
-        {
-          headers: {
-            Authorization: "Bearer " + token,
-          },
+      if (Platform.OS === "web") {
+        const response = await fetch(reportUrl, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+
+        if (!response.ok) {
+          let message =
+            response.status === 401
+              ? "Your login session has expired. Please sign in again."
+              : response.status === 403
+                ? "Verify your email address before downloading reports."
+                : "The report could not be generated. Please try again.";
+          try {
+            const body = (await response.json()) as { error?: unknown };
+            if (typeof body.error === "string" && body.error.trim()) {
+              message = body.error;
+            }
+          } catch {
+            // Keep the status-specific message when the server does not return JSON.
+          }
+          throw new Error(message);
         }
-      );
 
-      if (result.status !== 200) {
-        throw new Error(
-          result.status === 401
-            ? "Your login session has expired. Please log in again."
-            : "The report could not be generated. Please try again."
+        const contentType = response.headers.get("content-type") || "";
+        if (!contentType.toLowerCase().includes("application/pdf")) {
+          throw new Error("The report service returned a non-PDF response.");
+        }
+
+        const pdf = await response.blob();
+        if (pdf.size < 5 || (await pdf.slice(0, 5).text()) !== "%PDF-") {
+          throw new Error("The downloaded report is not a valid PDF.");
+        }
+
+        const objectUrl = URL.createObjectURL(pdf);
+        const downloadLink = document.createElement("a");
+        downloadLink.href = objectUrl;
+        downloadLink.download = "agronova-my-problem-history.pdf";
+        document.body.appendChild(downloadLink);
+        downloadLink.click();
+        downloadLink.remove();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      } else {
+        const result = await FileSystem.downloadAsync(
+          reportUrl,
+          FileSystem.documentDirectory +
+            "agronova-my-problem-history.pdf",
+          {
+            headers: {
+              Authorization: "Bearer " + token,
+            },
+          },
         );
+
+        if (result.status !== 200) {
+          throw new Error(
+            result.status === 401
+              ? "Your login session has expired. Please sign in again."
+              : result.status === 403
+                ? "Verify your email address before downloading reports."
+                : "The report could not be generated. Please try again.",
+          );
+        }
+
+        const fileInfo = await FileSystem.getInfoAsync(result.uri);
+        if (!fileInfo.exists || !fileInfo.size) {
+          throw new Error("The downloaded report file is empty.");
+        }
+
+        const sharingAvailable = await Sharing.isAvailableAsync();
+        if (sharingAvailable) {
+          await Sharing.shareAsync(result.uri, {
+            mimeType: "application/pdf",
+            dialogTitle: "My AgroNova Problem History",
+            UTI: "com.adobe.pdf",
+          });
+        } else {
+          Alert.alert("Downloaded", "PDF saved to the app's document storage.");
+        }
       }
 
-      const sharingAvailable = await Sharing.isAvailableAsync();
-
-      if (!sharingAvailable) {
-        Alert.alert("Downloaded", "PDF saved to the app's document storage.");
-        return;
-      }
-
-      await Sharing.shareAsync(result.uri, {
-        mimeType: "application/pdf",
-        dialogTitle: "My AgroNova Problem History",
-        UTI: "com.adobe.pdf",
-      });
+      setReportDownloadMessage("Your PDF report was downloaded.");
     } catch (error) {
-      console.error("REPORT DOWNLOAD ERROR:", error);
+      console.error("REPORT DOWNLOAD ERROR:", {
+        name: error instanceof Error ? error.name : "UnknownError",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Report download failed unexpectedly.",
+      });
+      setReportDownloadFailed(true);
+      setReportDownloadMessage(
+        error instanceof Error
+          ? error.message
+          : "The report could not be downloaded. Please try again.",
+      );
       Alert.alert(
         "Report download failed",
         error instanceof Error ? error.message : "Please try again later."
@@ -949,6 +1020,19 @@ export default function UserProfileScreen() {
           <Text style={{ color: "#777777", fontSize: 12, marginTop: 8 }}>
             Generate a PDF of your reported agricultural problems.
           </Text>
+
+          {reportDownloadMessage ? (
+            <Text
+              accessibilityRole="alert"
+              style={{
+                color: reportDownloadFailed ? "#b3261e" : "#2e7d32",
+                fontSize: 13,
+                marginTop: 8,
+              }}
+            >
+              {reportDownloadMessage}
+            </Text>
+          ) : null}
         </View>
       )}
 

@@ -6,8 +6,8 @@
   "type": "commonjs",
   "scripts": {
     "start": "node server.js",
-    "check": "node --check server.js && node --check graphql.js && node --check reports.js",
-    "test": "npm run check"
+    "check": "node --check server.js && node --check graphql.js && node --check reports.js && node --check ai-provider-errors.js",
+    "test": "npm run check && node --test test/ai-provider-errors.test.js test/reports.test.js"
   },
   "dependencies": {
     "@google/genai": "^2.24.0",
