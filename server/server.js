@@ -300,18 +300,22 @@ Important:
       });
     }
 
-    console.log("AI STRUCTURED RESPONSE:", analysis);
-
     return res.json({
       success: true,
       analysis: analysis,
     });
   } catch (error) {
-    console.error("GEMINI ERROR:", error);
+    const failure = describeAiProviderError(error);
 
-    return res.status(500).json({
+    console.error("GEMINI ANALYSIS ERROR:", {
+      errorName: failure.errorName,
+      upstreamStatus: failure.upstreamStatus,
+      upstreamCode: failure.upstreamCode,
+    });
+
+    return res.status(failure.status).json({
       success: false,
-      error: "AI analysis failed.",
+      error: failure.message,
     });
   }
 });
