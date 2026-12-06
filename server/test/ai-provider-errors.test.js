@@ -38,3 +38,27 @@ test("unknown AI provider errors map to a safe bad-gateway response", () => {
   assert.equal(failure.upstreamStatus, null);
   assert.equal(failure.message.includes("private"), false);
 });
+
+test("provider diagnostics explain HTTP failures without exposing secrets", () => {
+  const failure = describeAiProviderError({
+    name: "ApiError",
+    status: 400,
+    code: "INVALID_ARGUMENT",
+    message: "Invalid request for key AIza123456789012345678901234",
+  });
+
+  assert.equal(failure.status, 502);
+  assert.match(failure.diagnostic, /HTTP 400/);
+  assert.match(failure.diagnostic, /INVALID_ARGUMENT/);
+  assert.equal(failure.diagnostic.includes("AIza"), false);
+});
+
+test("provider diagnostics redact bearer tokens and API key values", () => {
+  const failure = describeAiProviderError({
+    status: 403,
+    message: "api_key=secret-value Bearer abc.def.ghi",
+  });
+
+  assert.equal(failure.diagnostic.includes("secret-value"), false);
+  assert.equal(failure.diagnostic.includes("abc.def.ghi"), false);
+});
