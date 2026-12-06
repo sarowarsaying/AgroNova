@@ -447,11 +447,15 @@ replacement for a qualified agriculturist.
       errorName: failure.errorName,
       upstreamStatus: failure.upstreamStatus,
       upstreamCode: failure.upstreamCode,
+      diagnostic: failure.diagnostic,
     });
 
     return res.status(failure.status).json({
       success: false,
       error: failure.message,
+      diagnostic: failure.diagnostic,
+      code: failure.upstreamCode,
+      providerStatus: failure.upstreamStatus,
     });
   }
 });
