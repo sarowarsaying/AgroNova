@@ -78,7 +78,7 @@ export default function AIAssistantScreen() {
       });
 
       const responseText = await response.text();
-      let data: { success?: boolean; response?: string; error?: string } = {};
+      let data: { success?: boolean; response?: string; error?: string; diagnostic?: string; code?: string | null; providerStatus?: number | null } = {};
       try {
         data = JSON.parse(responseText);
       } catch {
@@ -100,9 +100,10 @@ export default function AIAssistantScreen() {
               "Verify your email address before using the AI assistant.",
           );
         }
+        const details = data.diagnostic ? `\\n\\nTechnical details: ${data.diagnostic}` : "";
         throw new Error(
-          data.error ||
-            "The AI assistant could not respond. Please try again shortly.",
+          (data.error ||
+            "The AI assistant could not respond. Please try again shortly.") + details,
         );
       }
       if (typeof data.response !== "string" || !data.response.trim()) {
